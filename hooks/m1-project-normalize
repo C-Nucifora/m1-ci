@@ -49,14 +49,17 @@ config="m1-tools.toml"
 # Python 3.11+ provides TOML parsing; never treat unsupported syntax as no config.
 values_file="$(mktemp)"
 trap 'rm -f "$values_file"' EXIT
-if ! python3 - "$config" >"$values_file" <<'PY'
+if python3 - "$config" "$@" >"$values_file" <<'PY'
 import re
 import sys
+from pathlib import Path
+from xml.parsers import expat
 
 try:
     import tomllib
 except ImportError:
-    sys.exit("m1-project-normalize: Python 3.11 or newer is required")
+    print("m1-project-normalize: Python 3.11 or newer is required", file=sys.stderr)
+    sys.exit(2)
 
 try:
     with open(sys.argv[1], "rb") as source:
@@ -66,12 +69,12 @@ try:
     baseline = config["project-baseline"]
     if not isinstance(baseline, dict):
         raise ValueError("project-baseline must be a table")
-    values = []
+    values = {}
     for key in ("product_version", "file_format", "locale"):
         value = baseline.get(key, "English_Australia.1252" if key == "locale" else None)
         if not isinstance(value, str) or not value:
             raise ValueError(f"project-baseline needs a nonempty string for {key}")
-        values.append(value)
+        values[key] = value
     system = baseline.get("system", {})
     if not isinstance(system, dict):
         raise ValueError("project-baseline.system must be a table")
@@ -80,69 +83,54 @@ try:
             raise ValueError(f"invalid System attribute name: {key!r}")
         if not isinstance(value, str) or not value:
             raise ValueError(f"System attribute {key} needs a nonempty string")
-        values.extend((key, value))
-    if any(re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", value) for value in values):
+
+    if any(re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", value) for value in (*values.values(), *system.values())):
         raise ValueError("baseline contains an invalid XML character")
-    for value in values:
-        sys.stdout.buffer.write(value.encode("utf-8") + b"\0")
+    expected = {
+        "MoTeCM1BuildSession": {"ProductVersion": values["product_version"]},
+        "Project": {"FileFormat": values["file_format"]},
+        "System": system,
+    }
+    drift = []
+    for filename in sys.argv[2:]:
+        if not Path(filename).is_file():
+            continue
+        seen = set()
+
+        def check_attributes(element, attributes):
+            # History entries lack FileFormat. Compare the first occurrence
+            # of each asserted attribute in this file.
+            for key, pinned in expected.get(element, {}).items():
+                if key not in attributes or (element, key) in seen:
+                    continue
+                seen.add((element, key))
+                found = attributes[key]
+                if found != pinned:
+                    label = f"System@{key}" if element == "System" else key
+                    drift.append(f"    {filename}: {label}={found}, pinned {pinned}")
+
+        parser = expat.ParserCreate()
+        parser.StartElementHandler = check_attributes
+        with open(filename, "rb") as source:
+            try:
+                parser.ParseFile(source)
+            except expat.ExpatError as error:
+                raise ValueError(f"{filename}: {error}") from error
+    if drift:
+        print("The toolchain that wrote these files differs from the pinned baseline:", file=sys.stderr)
+        print(*drift, sep="\n", file=sys.stderr)
+        sys.exit(1)
+    sys.stdout.buffer.write(values["locale"].encode("utf-8") + b"\0")
 except (OSError, ValueError) as error:
-    sys.exit(f"m1-project-normalize: {error}")
+    print(f"m1-project-normalize: {error}", file=sys.stderr)
+    sys.exit(2)
 PY
 then
-  exit 2
-fi
-[ -s "$values_file" ] || exit 0
-values=()
-while IFS= read -r -d '' value; do
-  values+=("$value")
-done <"$values_file"
-product_version="${values[0]}"
-file_format="${values[1]}"
-locale="${values[2]}"
-
-# Read one attribute from a given element. The <Project> element carrying
-# FileFormat is the project header; revision-history entries such as
-# <Project Name="AV24" Build="9"> and <File BuildNumber=...> must never match,
-# which is what the lookahead excludes.
-attr_of() { # <file> <element> <attribute>
-  M1_NORMALIZE_ELEMENT="$2" M1_NORMALIZE_ATTRIBUTE="$3" perl -0777 -ne '
-    my $element = $ENV{M1_NORMALIZE_ELEMENT};
-    my $attribute = $ENV{M1_NORMALIZE_ATTRIBUTE};
-    my $header = $element eq "Project" ? qr/(?=[^>]*?FileFormat=)/ : qr//;
-    print $1 if /<\Q$element\E\b$header[^>]*?\s\Q$attribute\E="([^"]*)"/;
-  ' "$1"
-}
-
-# ---- pass 1: assert the toolchain facts, rewriting nothing -----------------
-drift=""
-note() { drift="$drift
-    $1"; }
-
-for file in "$@"; do
-  [ -f "$file" ] || continue
-
-  found="$(attr_of "$file" MoTeCM1BuildSession ProductVersion)"
-  if [ -n "$found" ] && [ "$found" != "$product_version" ]; then
-    note "$file: ProductVersion=$found, pinned $product_version"
-  fi
-
-  found="$(attr_of "$file" Project FileFormat)"
-  if [ -n "$found" ] && [ "$found" != "$file_format" ]; then
-    note "$file: FileFormat=$found, pinned $file_format"
-  fi
-
-  for ((i = 3; i < ${#values[@]}; i += 2)); do
-    key="${values[i]}"
-    val="${values[i + 1]}"
-    found="$(attr_of "$file" System "$key")"
-    if [ -n "$found" ] && [ "$found" != "$val" ]; then
-      note "$file: System@$key=$found, pinned $val"
-    fi
-  done
-done
-
-if [ -n "$drift" ]; then
-  echo "The toolchain that wrote these files differs from the pinned baseline:$drift"
+  [ -s "$values_file" ] || exit 0
+  IFS= read -r -d '' locale < "$values_file"
+else
+  rc=$?
+  [ "$rc" -eq 1 ] || exit "$rc"
   echo
   echo "These are facts about the M1 Build / firmware that produced the file, so"
   echo "they are reported rather than rewritten - relabelling would describe the"

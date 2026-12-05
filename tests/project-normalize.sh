@@ -192,6 +192,21 @@ write_project quoted.m1prj "1.4.5.556" "10109" "9" "old" "0108"
 grep -q 'Locale="A &quot;quoted&quot; &amp; &lt;locale&gt;"' quoted.m1prj || fail "quoted locale corrupted XML"
 "$hook" quoted.m1prj >/dev/null 2>&1 || fail "quoted locale must be idempotent"
 
+# Compare parsed XML attribute values without rewriting their spelling.
+write_config
+cat >> m1-tools.toml <<'EOF'
+Variant = 'A&B "x" é &amp;'
+EOF
+cat > refs.m1prj <<'EOF'
+<MoTeCM1BuildSession ProductVersion="1.4.5.55&#54;">
+  <Project FileFormat="&#x31;0109"><System Variant="A&amp;B &quot;x&quot; &#xE9; &amp;amp;"/></Project>
+</MoTeCM1BuildSession>
+EOF
+cp refs.m1prj before.m1prj
+"$hook" refs.m1prj || fail "equivalent XML character references reported drift"
+cmp -s refs.m1prj before.m1prj || fail "assertion changed XML character references"
+echo "ok: character references compare by value"
+
 # Reject config-controlled attribute syntax before modifying any file.
 cat >> m1-tools.toml <<'EOF'
 "VersionBuild.*" = "0108"
