@@ -1,0 +1,7 @@
+mode = "whole-project"
+duration_s = 0.05
+base_rate_hz = 100.0
+
+[[inputs]]
+channel = "Root.Controller.Request"
+series = [[0.0, 25.0], [0.01, 90.0], [0.03, 8.0], [0.04, 0.0]]

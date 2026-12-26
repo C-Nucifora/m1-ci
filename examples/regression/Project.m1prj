@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<MoTeCM1BuildSession>
+ <Project Name="Bench Controller" TargetHardware="ecu120">
+  <ComponentStream>
+   <List>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Events"/>
+    <Component Classname="BuiltIn.EventKernel" Name="Root.Events.On 100Hz"/>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Controller"/>
+    <Component Classname="BuiltIn.Parameter" Name="Root.Controller.Request">
+     <Props Type="f32" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.Channel" Name="Root.Controller.Output">
+     <Props Type="f32" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.FuncUser" Filename="Controller Update.m1scr" Name="Root.Controller.Update">
+     <Props SelectedTrigger="Parent.Parent.Events.On 100Hz"/>
+    </Component>
+   </List>
+  </ComponentStream>
+ </Project>
+</MoTeCM1BuildSession>

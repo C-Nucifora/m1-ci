@@ -1,0 +1,73 @@
+{
+  "version": 1,
+  "scenario_sha256": "faa3428a4eb7e2de1e9ef561683aec8acbbec6abbe243d8d3f5b6106e98152df",
+  "abs_tol": 0,
+  "rel_tol": 0,
+  "base_period_s": 0.01,
+  "time": [
+    0,
+    0.01,
+    0.02,
+    0.03,
+    0.04
+  ],
+  "channels": {
+    "Root.Repeater.Sample": [
+      291,
+      291,
+      291,
+      43981,
+      43981
+    ]
+  },
+  "can": [
+    {
+      "direction": "rx",
+      "phase": "periodic",
+      "base_tick": 0,
+      "bus": 0,
+      "format": "standard",
+      "id": 577,
+      "bytes": [
+        1,
+        35
+      ]
+    },
+    {
+      "direction": "tx",
+      "phase": "periodic",
+      "base_tick": 0,
+      "bus": 0,
+      "format": "standard",
+      "id": 833,
+      "bytes": [
+        1,
+        35
+      ]
+    },
+    {
+      "direction": "rx",
+      "phase": "periodic",
+      "base_tick": 3,
+      "bus": 0,
+      "format": "standard",
+      "id": 577,
+      "bytes": [
+        171,
+        205
+      ]
+    },
+    {
+      "direction": "tx",
+      "phase": "periodic",
+      "base_tick": 3,
+      "bus": 0,
+      "format": "standard",
+      "id": 833,
+      "bytes": [
+        171,
+        205
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Use the same pinned evaluator as the regression job.
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+bin="$(ensure_tool m1-eval)"
+exec python3 -I "$REPO_DIR/scripts/check-regression.py" --eval-bin "$bin" "$@"

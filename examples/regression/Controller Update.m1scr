@@ -1,0 +1,7 @@
+// Limit the bench output to half the request or 40, whichever is lower.
+local <Floating Point> limited = Request * 0.5;
+if (limited > 40.0)
+{
+	limited = 40.0;
+}
+Output = limited;

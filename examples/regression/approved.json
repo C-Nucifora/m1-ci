@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "scenario_sha256": "610b3e66f10730a7d6c898cb480938a1a8c80aae71d9cb55233809a7a2784ab0",
+  "abs_tol": 0,
+  "rel_tol": 0,
+  "base_period_s": 0.01,
+  "time": [
+    0,
+    0.01,
+    0.02,
+    0.03,
+    0.04
+  ],
+  "channels": {
+    "Root.Controller.Output": [
+      12.5,
+      40,
+      40,
+      4,
+      0
+    ]
+  }
+}
