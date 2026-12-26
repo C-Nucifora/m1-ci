@@ -12,10 +12,10 @@ name: M1 Check
 #
 #   jobs:
 #     check:
-#       uses: C-Nucifora/m1-ci/.github/workflows/check.yml@main
+#       uses: C-Nucifora/m1-ci/.github/workflows/check.yml@vX.Y.Z
 #       with:
-#         scripts-path: UQR-EV/01.00/Scripts
-#         project-file: UQR-EV/01.00/Project.m1prj
+#         scripts-path: Scripts
+#         project-file: Project.m1prj
 #
 # Tools are installed from the prebuilt release binaries published by each tool
 # repo (m1-fmt / m1-lint / m1-typecheck); if a release is unavailable they are
@@ -71,6 +71,10 @@ on:
         description: "m1-can release to install: a tag like 'vX.Y.Z', or 'latest'."
         type: string
         default: "v0.2.6"
+      eval-version:
+        description: "m1-eval release for virtual CAN suites."
+        type: string
+        default: "v0.6.2"
       tools-version:
         description: "Master override (advanced). Empty (default) uses the pinned per-tool versions above. Set to 'latest' to track the newest release of every tool; a single tag forces every tool (they are independently versioned, so a shared tag may not exist for all)."
         type: string
@@ -126,6 +130,13 @@ on:
           to set here.
         type: boolean
         default: false
+      can-suite:
+        description: >
+          Optional TOML suite in the caller's checkout. Each case specifies its
+          own project and scenario. Run m1-eval offline and check all consumed
+          and transmitted frames in order, plus any declared channel samples.
+        type: string
+        default: ""
       sarif-upload:
         description: >
           Additionally emit m1-lint and m1-typecheck findings as SARIF (one
@@ -643,3 +654,41 @@ jobs:
             *) echo "::error::m1-can could not read the [dbc] config, a source, or a generated export (exit $code) — nothing about 'in sync' can be trusted" ;;
           esac
           exit "$code"
+
+  virtual-can:
+    name: Virtual CAN (m1-eval)
+    if: inputs.can-suite != ''
+    runs-on: ubuntu-latest
+    steps:
+      # m1-eval recursively loads scripts and DBCs beside the project file.
+      # Keep m1-ci's own fixtures outside that tree, even for a root project.
+      - name: Check out the project
+        uses: actions/checkout@v7
+        with:
+          path: project
+          persist-credentials: false
+
+      - name: Check out m1-ci
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.m1-ci-repo }}
+          ref: ${{ inputs.m1-ci-ref }}
+          path: .m1-ci
+          persist-credentials: false
+
+      - name: Install m1-eval
+        uses: ./.m1-ci/.github/actions/install-m1-tool
+        with:
+          tool: m1-eval
+          version: ${{ inputs.eval-version }}
+          tools-version: ${{ inputs.tools-version }}
+          github-token: ${{ github.token }}
+
+      - name: Compare virtual CAN events and channel samples
+        shell: bash
+        working-directory: project
+        env:
+          CAN_SUITE: ${{ inputs.can-suite }}
+        run: |
+          set -euo pipefail
+          python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-can.py" -- "$CAN_SUITE" | tee -a "$GITHUB_STEP_SUMMARY"

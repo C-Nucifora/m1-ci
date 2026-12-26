@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<DBC>
+ <ComponentStream>
+  <List>
+   <Component Classname="BuiltIn.CAN.DBC" Name="Bench"/>
+   <Component Classname="BuiltIn.CAN.Message" Name="Bench.Reading">
+    <Props CANId="451" IdType="Standard" DLC="1" Transmit="RX"/>
+   </Component>
+   <Component Classname="BuiltIn.CAN.Signal" Name="Bench.Reading.Temperature">
+    <Props Type="u8" StartBit="0" Length="8" Endian="Little" Multiplier="0.5" Offset="-40"/>
+   </Component>
+   <Component Classname="BuiltIn.CAN.Message" Name="Bench.Report">
+    <Props CANId="452" IdType="Standard" DLC="2" Transmit="TX"/>
+   </Component>
+   <Component Classname="BuiltIn.CAN.Signal" Name="Bench.Report.Deviation">
+    <!-- M1 stores Length in hexadecimal. This field spans 16 bits. -->
+    <Props Type="s16" StartBit="0" Length="10" Endian="Little" Multiplier="0.25" Offset="0"/>
+   </Component>
+  </List>
+ </ComponentStream>
+</DBC>

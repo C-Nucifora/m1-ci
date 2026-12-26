@@ -1,0 +1,41 @@
+# Paths are relative to this file. Events must match in order, including silence
+# between replies. An RX event means the script consumed a frame.
+[[case]]
+project = "Project.m1prj"
+scenario = "scenario.toml"
+ticks = 5
+base_rate_hz = 100
+events = [
+  { tick = 0, direction = "rx", bus = 0, id = 0x241, bytes = [0x01, 0x23] },
+  { tick = 0, direction = "tx", bus = 0, id = 0x341, bytes = [0x01, 0x23] },
+  { tick = 3, direction = "rx", bus = 0, id = 0x241, bytes = [0xAB, 0xCD] },
+  { tick = 3, direction = "tx", bus = 0, id = 0x341, bytes = [0xAB, 0xCD] },
+]
+
+[case.channels]
+"Root.Repeater.Sample" = [291, 291, 291, 43981, 43981]
+
+# Start a fresh run. Traffic on another identifier must elicit no reply.
+[[case]]
+project = "Project.m1prj"
+scenario = "quiet.toml"
+ticks = 3
+base_rate_hz = 100
+events = []
+
+# A short frame is consumed without a reply. The next valid sample recovers.
+[[case]]
+project = "Project.m1prj"
+scenario = "recovery.toml"
+ticks = 4
+base_rate_hz = 100
+events = [
+  { tick = 0, direction = "rx", bus = 0, id = 0x241, bytes = [0x00, 0x2A] },
+  { tick = 0, direction = "tx", bus = 0, id = 0x341, bytes = [0x00, 0x2A] },
+  { tick = 1, direction = "rx", bus = 0, id = 0x241, bytes = [0xFF] },
+  { tick = 3, direction = "rx", bus = 0, id = 0x241, bytes = [0x00, 0x2B] },
+  { tick = 3, direction = "tx", bus = 0, id = 0x341, bytes = [0x00, 0x2B] },
+]
+
+[case.channels]
+"Root.Repeater.Sample" = [42, 42, 42, 43]

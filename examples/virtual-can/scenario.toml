@@ -1,0 +1,22 @@
+mode = "whole-project"
+duration_s = 0.05
+base_rate_hz = 100.0
+
+[[can.rx]]
+time_s = 0.0
+bus = 0
+id = 0x241
+bytes = [0x01, 0x23]
+
+# The repeater should ignore this ID and hold the previous sample.
+[[can.rx]]
+time_s = 0.01
+bus = 0
+id = 0x242
+bytes = [0xFF, 0xFF]
+
+[[can.rx]]
+time_s = 0.03
+bus = 0
+id = 0x241
+bytes = [0xAB, 0xCD]

@@ -66,6 +66,15 @@
   # inspect needs --project, which cannot be inferred from the staged names, so
   # the consumer supplies it: args: [--project, <path>/Project.m1prj]
   pass_filenames: false
+- id: m1-can-simulate
+  name: Virtual CAN (m1-eval)
+  description: Run a TOML suite with the pinned evaluator. Pass the suite path in args.
+  entry: hooks/m1-can-simulate
+  language: script
+  # A suite can depend on multiple projects, scenarios and input files.
+  # Run even after deletions, when no matching staged filename remains.
+  always_run: true
+  pass_filenames: false
 - id: m1-project-normalize
   name: normalise M1 Build's per-save project stamps
   description: Normalise Project@BuildNumber and the Locale attributes to m1-tools.toml [project-baseline]; assert ProductVersion, FileFormat and System@ (reported, never rewritten).

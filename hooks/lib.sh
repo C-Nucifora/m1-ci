@@ -29,7 +29,7 @@ tool_owner() {
 
 # Read M1_<KEY>_VERSION from tools.env (e.g. tool_version LINT -> v0.9.0).
 tool_version() {
-  local key="$1" var="M1_${1}_VERSION" line
+  local var="M1_${1}_VERSION" line
   line="$(grep -E "^${var}=" "$REPO_DIR/tools.env" | head -n1)" || true
   if [ -z "$line" ]; then
     echo "m1-ci hook: ${var} not found in tools.env" >&2
@@ -79,14 +79,17 @@ ensure_tool() {
   case "$suffix" in *.exe) ext=".exe" ;; esac
   dest="$CACHE_DIR/${tool}-${version}${ext}"
 
+  mkdir -p "$CACHE_DIR" || return $?
+
+  # The Linux evaluator may require a newer glibc than the developer has.
+  # Probe verified downloads and cache hits before selecting the binary.
   if [ -x "$dest" ]; then
-    printf '%s\n' "$dest"
-    return 0
-  fi
-
-  mkdir -p "$CACHE_DIR"
-
-  if [ -n "$suffix" ]; then
+    if [ "$tool" != m1-eval ] || "$dest" --version >/dev/null 2>&1; then
+      printf '%s\n' "$dest"
+      return 0
+    fi
+    echo "m1-ci hook: cached $tool cannot start on this host. Building $version from source." >&2
+  elif [ -n "$suffix" ]; then
     asset="${tool}-${suffix}"
     url="https://github.com/${owner}/${tool}/releases/download/${version}/${asset}"
     echo "m1-ci hook: fetching ${tool} ${version} ($suffix)…" >&2
@@ -102,7 +105,7 @@ ensure_tool() {
         # authenticated gh (tampered asset, wrong repo) refuses the binary.
         if _att_out=$(gh attestation verify "$dest.tmp" --repo "${owner}/${tool}" 2>&1); then
           echo "m1-ci hook: verified build provenance for ${tool} ${version}." >&2
-        elif printf '%s' "$_att_out" | grep -qiE 'no attestations found|HTTP 404|Not Found'; then
+        elif grep -qiE 'no attestations found|HTTP 404|Not Found' <<<"$_att_out"; then
           echo "m1-ci hook: warning: no build provenance for ${tool} ${version} (predates attestation); proceeding." >&2
         else
           echo "m1-ci hook: ERROR: build-provenance verification failed for ${tool} ${version}; refusing to use the binary." >&2
@@ -120,15 +123,19 @@ ensure_tool() {
         trap - INT TERM
         return 1
       fi
-      chmod +x "$dest.tmp"
-      mv "$dest.tmp" "$dest"
-      trap - INT TERM
-      printf '%s\n' "$dest"
-      return 0
+      chmod +x "$dest.tmp" || return $?
+      if [ "$tool" != m1-eval ] || "$dest.tmp" --version >/dev/null 2>&1; then
+        mv "$dest.tmp" "$dest" || return $?
+        trap - INT TERM
+        printf '%s\n' "$dest"
+        return 0
+      fi
+      echo "m1-ci hook: $tool cannot start on this host. Building $version from source." >&2
+    else
+      echo "m1-ci hook: no prebuilt ${tool} for this platform; building from source…" >&2
     fi
     trap - INT TERM
     rm -f "$dest.tmp"
-    echo "m1-ci hook: no prebuilt ${tool} for this platform; building from source…" >&2
   else
     echo "m1-ci hook: no prebuilt asset target for $(uname -s)/$(uname -m); building ${tool} from source…" >&2
   fi

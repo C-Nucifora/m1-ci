@@ -22,8 +22,8 @@ jobs:
   check:
     uses: C-Nucifora/m1-ci/.github/workflows/check.yml@vX.Y.Z
     with:
-      scripts-path: UQR-EV/01.00/Scripts
-      project-file: UQR-EV/01.00/Project.m1prj
+      scripts-path: Scripts
+      project-file: Project.m1prj
 ```
 
 A ready-to-copy version lives in [`examples/check.yml`](examples/check.yml).
@@ -41,6 +41,7 @@ instead of revealing failures one at a time:
 | Type check | `m1-typecheck` | an error-severity type diagnostic fires |
 | Project validation | `m1-project validate` | an error-level structural finding in `Project.m1prj` (skips silently when no project file exists) |
 | DBC export check (opt-in, `run-can-export-check`) | `m1-can export --check` | a committed `.dbc` export has gone stale against its `.m1dbc` source (no-op when `m1-tools.toml` has no `[dbc]` section) |
+| [Virtual CAN](#virtual-can) (opt-in, `can-suite`) | `m1-eval` | a case cannot run, or the observed frames, timing or channel samples differ from the suite |
 
 Diagnostics land as **inline annotations** on the pull request, on their
 exact lines. If a `parameters.m1cfg` sits beside your `Project.m1prj`, the
@@ -69,7 +70,7 @@ and the Lint check then reports only **new** findings.
 
 ```sh
 # from your project root, with the pinned m1-lint installed
-m1-lint --write-baseline .m1lint-baseline.json UQR-EV/01.00/Scripts/*.m1scr
+m1-lint --write-baseline .m1lint-baseline.json Scripts/*.m1scr
 git add .m1lint-baseline.json
 ```
 
@@ -77,13 +78,49 @@ Then point the workflow at it:
 
 ```yaml
 with:
-  scripts-path: UQR-EV/01.00/Scripts
+  scripts-path: Scripts
   lint-baseline: .m1lint-baseline.json
 ```
 
 The baseline is applied to both the lint gate and the SARIF render, so
 suppressed pre-existing findings don't resurface as code-scanning alerts.
 Shrink the baseline as you fix the backlog.
+
+## Virtual CAN
+
+Use a scenario to inject frames into M1 scripts, then check which frames
+the scripts consume and send. Run the two synthetic projects from this
+checkout with Python 3.11 or newer and an authenticated GitHub CLI.
+
+```sh
+./hooks/m1-can-simulate examples/virtual-can/suite.toml
+./hooks/m1-can-simulate examples/virtual-can-dbc/suite.toml
+```
+
+The [repeater](examples/virtual-can/README.md) checks filtering, silence
+and recovery after a short frame. The [DBC thermometer](examples/virtual-can-dbc/suite.toml)
+decodes a temperature and checks the signed, little-endian reply byte for
+byte. The evaluator runs offline without a CAN interface. Keep bench tests
+for electrical faults, arbitration and ECU timing.
+
+To enable the separate GitHub Actions job, pass the path to your suite in
+the caller's checkout. Omit it to skip the job and evaluator install.
+
+```yaml
+with:
+  can-suite: checks/can/suite.toml
+```
+
+Use a release that includes this job and hook. The `v0.37.1` release
+predates them. When testing a development revision on GitHub, use the same
+commit for the reusable workflow and `m1-ci-ref`. For a fork, also set
+`m1-ci-repo` to its owner and repository.
+
+The job writes a short result per case to the log and job summary. It
+doesn't upload trace files. Keep project data and scenarios in your own
+repository. Use `--details` only for local debugging since it prints values
+and evaluator diagnostics. See the [suite guide](examples/virtual-can/README.md)
+for the file format and exit codes.
 
 ## One pin, one toolchain
 
@@ -107,6 +144,9 @@ repos:
       - id: m1-typecheck
       - id: m1-project-validate
       - id: m1-can-export-check
+      # Optional, when your project has a virtual CAN suite
+      # - id: m1-can-simulate
+      #   args: [checks/can/suite.toml]
 ```
 
 | Hook | Runs | Triggers on |
@@ -116,6 +156,7 @@ repos:
 | `m1-typecheck` | `m1-typecheck` | `*.m1scr` |
 | `m1-project-validate` | `m1-project validate --project` | `Project.m1prj` |
 | `m1-can-export-check` | `m1-can export --check` | `*.m1dbc`, `*.dbc`, `m1-tools.toml` |
+| `m1-can-simulate` | Runs the suite in `args` with `m1-eval` | Every commit when enabled, including deletions |
 
 `m1-can-export-check` catches a `.m1dbc` edited without regenerating its
 committed Vector `.dbc` export. It passes no filenames: the run is whole-config,
@@ -131,6 +172,9 @@ databases.
 Hooks download the pinned prebuilt binaries once (cached under
 `~/.cache/m1-ci`); hosts without a prebuilt binary build from source at the
 same pinned tag, as does CI when a release asset is unavailable.
+If the evaluator binary needs a newer glibc than your system provides,
+the installer also builds the pinned tag locally. This requires Cargo and
+a C toolchain.
 
 Downloaded binaries are **verified before first use**: with an authenticated
 [GitHub CLI](https://cli.github.com) the hook checks the release asset's

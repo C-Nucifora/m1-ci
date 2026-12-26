@@ -130,6 +130,7 @@ jobs:
           check typecheck "$M1_TYPECHECK_VERSION"
           check project "$M1_PROJECT_VERSION"
           check can "$M1_CAN_VERSION"
+          check eval "$M1_EVAL_VERSION"
           exit "$fail"
 
   # The `m1-ci-ref` input default in check.yml is the tag at which a consuming
@@ -218,6 +219,7 @@ jobs:
           check typecheck "$M1_TYPECHECK_VERSION"
           check project "$M1_PROJECT_VERSION"
           check can "$M1_CAN_VERSION"
+          check eval "$M1_EVAL_VERSION"
           exit "$fail"
 
   # The local hooks must actually run the pinned binaries against the clean
@@ -238,6 +240,10 @@ jobs:
           find tests/fixture -name '*.m1scr' -print0 | xargs -0 ./hooks/m1-lint
           find tests/fixture -name '*.m1scr' -print0 | xargs -0 ./hooks/m1-typecheck
           ./hooks/m1-project-validate tests/fixture/Project.m1prj
+      - name: Run the virtual CAN hook on the DBC example
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./hooks/m1-can-simulate examples/virtual-can-dbc/suite.toml
       # m1-can is configured by the [dbc] section of the m1-tools.toml above the
       # working directory, not by arguments, so its hook is exercised from
       # INSIDE the dbc fixture (which carries the config, the .m1dbc source and
@@ -258,7 +264,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
-          cp -r tests/fixture-dbc "$RUNNER_TEMP/fixture-dbc-drift"
+          cp -R tests/fixture-dbc "$RUNNER_TEMP/fixture-dbc-drift"
           printf 'CM_ "drift";\n' >> "$RUNNER_TEMP/fixture-dbc-drift/dbc/Sample.dbc"
           if (cd "$RUNNER_TEMP/fixture-dbc-drift" && "$GITHUB_WORKSPACE/hooks/m1-can-export-check"); then
             echo "::error::m1-can accepted a drifted export — the gate is not failing as it should"
@@ -286,6 +292,7 @@ jobs:
       # real [dbc] config is covered by the hook self-test above, which runs
       # inside tests/fixture-dbc.
       run-can-export-check: true
+      can-suite: examples/virtual-can/suite.toml
       # Dogfood THIS commit's composite actions, not the released default tag —
       # otherwise the self-test would validate the last release, not the PR.
       m1-ci-repo: ${{ github.repository }}

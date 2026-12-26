@@ -34,6 +34,7 @@ jobs:
             [m1-typecheck]="C-Nucifora/m1-typecheck"
             [m1-project]="nedlane/m1-project"
             [m1-can]="nedlane/m1-can"
+            [m1-eval]="C-Nucifora/m1-eval"
           )
           declare -A pins=(
             [m1-fmt]="$M1_FMT_VERSION"
@@ -41,9 +42,10 @@ jobs:
             [m1-typecheck]="$M1_TYPECHECK_VERSION"
             [m1-project]="$M1_PROJECT_VERSION"
             [m1-can]="$M1_CAN_VERSION"
+            [m1-eval]="$M1_EVAL_VERSION"
           )
           stale=""
-          for tool in m1-fmt m1-lint m1-typecheck m1-project m1-can; do
+          for tool in m1-fmt m1-lint m1-typecheck m1-project m1-can m1-eval; do
             latest=$(gh api "repos/${repos[$tool]}/releases/latest" --jq .tag_name)
             pinned="${pins[$tool]}"
             if [ "$latest" != "$pinned" ]; then

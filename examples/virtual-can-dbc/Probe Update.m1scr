@@ -1,0 +1,10 @@
+// Report the temperature difference from 25 degrees Celsius.
+DBC.Bench.Init(0);
+if (DBC.Bench.Reading.Receive())
+{
+	Temperature = DBC.Bench.Reading.Temperature.GetScaled();
+	local <Unsigned Integer> tx = DBC.Bench.Report.TxOpen();
+	DBC.Bench.Report.TxInitialise(tx);
+	DBC.Bench.Report.Deviation.SetScaled(tx, Temperature - 25.0);
+	DBC.Bench.Report.Tx(tx);
+}

@@ -93,11 +93,15 @@ runs:
         cached="$HOME/.m1-tool-cache/$tool/$tool"
         echo "::group::Install $tool ($version)"
         if [ "$CACHE_HIT" = "true" ] && [ -f "$cached" ]; then
-          # The cached binary was attestation-verified before being stored,
-          # and the key pins the exact version — nothing to re-check.
-          install -m 0755 "$cached" "$dest"
-          echo "Installed $tool $version from the binary cache."
-          echo "need-source=false" >> "$GITHUB_OUTPUT"
+          # Caches can span runner images with different glibc versions.
+          if [ "$tool" = m1-eval ] && ! "$cached" --version >/dev/null 2>&1; then
+            echo "Cached $tool cannot start on this runner. Building $version from source."
+            echo "need-source=true" >> "$GITHUB_OUTPUT"
+          else
+            install -m 0755 "$cached" "$dest"
+            echo "Installed $tool $version from the binary cache."
+            echo "need-source=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "repo=$repo" >> "$GITHUB_OUTPUT"
           echo "::endgroup::"
@@ -122,17 +126,23 @@ runs:
           # predicate) FAILS CLOSED instead of running the binary anyway.
           if out=$(gh attestation verify "$RUNNER_TEMP/$asset" --repo "$repo" 2>&1); then
             echo "Verified build provenance for $tool $version."
-          elif printf '%s' "$out" | grep -qiE 'no attestations found|HTTP 404|Not Found'; then
+          elif grep -qiE 'no attestations found|HTTP 404|Not Found' <<<"$out"; then
             echo "::warning::no build provenance for $tool $version (release predates attestation); proceeding."
           else
             echo "::error::build-provenance verification FAILED for $tool $version — refusing to run the binary."
             printf '%s\n' "$out"
             exit 1
           fi
-          mkdir -p "$HOME/.m1-tool-cache/$tool"
-          install -m 0755 "$RUNNER_TEMP/$asset" "$cached"
           install -m 0755 "$RUNNER_TEMP/$asset" "$dest"
-          echo "Installed $tool $version from a release binary."
+          if [ "$tool" = m1-eval ] && ! "$dest" --version >/dev/null 2>&1; then
+            rm -f "$dest"
+            echo "$tool cannot start on this runner. Building $version from source."
+            need_source=true
+          else
+            mkdir -p "$HOME/.m1-tool-cache/$tool"
+            install -m 0755 "$RUNNER_TEMP/$asset" "$cached"
+            echo "Installed $tool $version from a release binary."
+          fi
         else
           rm -f "$RUNNER_TEMP/$asset"
           echo "No release asset for $tool ($version); building from source."

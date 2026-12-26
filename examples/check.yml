@@ -17,10 +17,10 @@ jobs:
     uses: C-Nucifora/m1-ci/.github/workflows/check.yml@v0.37.1
     with:
       # Directory holding your scripts (searched recursively).
-      scripts-path: UQR-EV/01.00/Scripts
+      scripts-path: Scripts
       # Project file — enables symbol-aware type checking. Omit to let
       # m1-typecheck discover the nearest Project.m1prj upward from each script.
-      project-file: UQR-EV/01.00/Project.m1prj
+      project-file: Project.m1prj
       # Optional knobs (defaults shown):
       # The toolchain is pinned by THIS m1-ci tag. Override a single tool only
       # if you need to (a tag like "v0.16.0", or "latest"). The values below are
@@ -31,6 +31,9 @@ jobs:
       # typecheck-version: v0.52.0
       # project-version: v0.16.0
       # can-version: v0.2.6
+      # eval-version: v0.6.2
+      # Virtual CAN needs a release that includes the simulator job.
+      # can-suite: checks/can/suite.toml
       # tools-version: latest   # master override: track newest of every tool
       # m1-ci-ref / m1-ci-repo: only needed if you fork m1-ci or pin the
       #   workflow at a different tag than its composite-action default.

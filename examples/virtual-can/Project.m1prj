@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<MoTeCM1BuildSession>
+ <Project Name="Signal Repeater" TargetHardware="ecu120">
+  <ComponentStream>
+   <List>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Events"/>
+    <Component Classname="BuiltIn.EventKernel" Name="Root.Events.On 100Hz"/>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Repeater"/>
+    <Component Classname="BuiltIn.Channel" Name="Root.Repeater.Sample">
+     <Props Type="u16" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.FuncUser" Filename="Repeater Update.m1scr" Name="Root.Repeater.Update">
+     <Props SelectedTrigger="Parent.Parent.Events.On 100Hz"/>
+    </Component>
+   </List>
+  </ComponentStream>
+ </Project>
+</MoTeCM1BuildSession>
