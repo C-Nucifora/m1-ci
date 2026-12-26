@@ -36,6 +36,10 @@ jobs:
       # can-suite: checks/can/suite.toml
       # Compare reviewed channel samples and optional CAN traffic.
       # regression-suite: checks/regression/suite.toml
+      # Check timed responses, simulated faults and CAN transmit periods.
+      # scenario-suite: checks/scenarios/suite.toml
+      # Compare DBC frames and signals with a reviewed interface.
+      # can-interface: checks/can/interface.toml
       # Match project-file's TargetHardware to your CAN receive thresholds.
       # can-budget: checks/can/budget.toml
       # The calibration job uses project-file and the typecheck-version pin.

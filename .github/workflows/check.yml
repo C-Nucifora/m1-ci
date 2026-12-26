@@ -72,7 +72,7 @@ on:
         type: string
         default: "v0.2.6"
       eval-version:
-        description: "m1-eval release for virtual CAN and regression suites."
+        description: "m1-eval release for virtual CAN, regression and scenario suites."
         type: string
         default: "v0.6.2"
       tools-version:
@@ -142,6 +142,18 @@ on:
           Optional TOML suite in the caller's checkout. Run the current M1
           scripts and compare selected channels and optional CAN traffic
           with reviewed references. CI never records or updates references.
+        type: string
+        default: ""
+      scenario-suite:
+        description: >
+          Optional TOML suite of timed assertions and periodic CAN transmissions.
+          Cases can inject faults into simulated inputs and check recovery.
+        type: string
+        default: ""
+      can-interface:
+        description: >
+          Optional reviewed TOML manifest of DBC frames and signals.
+          Requires project-file. CI compares without updating the manifest.
         type: string
         default: ""
       can-budget:
@@ -690,13 +702,15 @@ jobs:
     steps:
       # m1-eval recursively loads scripts and DBCs beside the project file.
       # Keep m1-ci's own fixtures outside that tree, even for a root project.
-      - name: Check out the project
+      - &checkout-project
+        name: Check out the project
         uses: actions/checkout@v7
         with:
           path: project
           persist-credentials: false
 
-      - name: Check out m1-ci
+      - &checkout-ci
+        name: Check out m1-ci
         uses: actions/checkout@v7
         with:
           repository: ${{ inputs.m1-ci-repo }}
@@ -704,7 +718,8 @@ jobs:
           path: .m1-ci
           persist-credentials: false
 
-      - name: Install m1-eval
+      - &install-eval
+        name: Install m1-eval
         uses: ./.m1-ci/.github/actions/install-m1-tool
         with:
           tool: m1-eval
@@ -719,7 +734,7 @@ jobs:
           CAN_SUITE: ${{ inputs.can-suite }}
         run: |
           set -euo pipefail
-          python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-can.py" -- "$CAN_SUITE" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/check-can.py" -- "$CAN_SUITE" | tee -a "$GITHUB_STEP_SUMMARY"
 
   regression:
     name: Simulation regression (m1-eval)
@@ -727,28 +742,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Keep m1-ci's fixtures outside the evaluator's project search.
-      - name: Check out the project
-        uses: actions/checkout@v7
-        with:
-          path: project
-          persist-credentials: false
-
-      - name: Check out m1-ci
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ inputs.m1-ci-repo }}
-          ref: ${{ inputs.m1-ci-ref }}
-          path: .m1-ci
-          persist-credentials: false
-
-      - name: Install m1-eval
-        uses: ./.m1-ci/.github/actions/install-m1-tool
-        with:
-          tool: m1-eval
-          version: ${{ inputs.eval-version }}
-          tools-version: ${{ inputs.tools-version }}
-          github-token: ${{ github.token }}
-
+      - *checkout-project
+      - *checkout-ci
+      - *install-eval
       - name: Compare the current revision with reviewed references
         shell: bash
         working-directory: project
@@ -756,10 +752,32 @@ jobs:
           REGRESSION_SUITE: ${{ inputs.regression-suite }}
         run: |
           set -euo pipefail
-          python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-regression.py" \
+          python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/check-regression.py" \
             -- "$REGRESSION_SUITE" \
             | tee -a "$GITHUB_STEP_SUMMARY" \
             | awk '/^Invalid regression suite|^- Regression case [0-9]+ (failed|could not)/ {
+                     sub(/^- /, ""); print "::error::" $0; next
+                   } 1'
+
+  scenarios:
+    name: Timed responses and faults (m1-eval)
+    if: inputs.scenario-suite != ''
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout-project
+      - *checkout-ci
+      - *install-eval
+      - name: Check timed assertions and CAN transmissions
+        shell: bash
+        working-directory: project
+        env:
+          SCENARIO_SUITE: ${{ inputs.scenario-suite }}
+        run: |
+          set -euo pipefail
+          python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/check-scenarios.py" \
+            -- "$SCENARIO_SUITE" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            | awk '/^Invalid scenario suite|^- Scenario case [0-9]+ (failed|could not)/ {
                      sub(/^- /, ""); print "::error::" $0; next
                    } 1'
 
@@ -776,21 +794,10 @@ jobs:
 
       # Inventory walks the entire project tree. Keep the tool and build
       # outputs outside it so their fixtures never count against the budget.
-      - name: Check out the project
-        uses: actions/checkout@v7
-        with:
-          path: project
-          persist-credentials: false
-
-      - name: Check out m1-ci
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ inputs.m1-ci-repo }}
-          ref: ${{ inputs.m1-ci-ref }}
-          path: .m1-ci
-          persist-credentials: false
-
-      - name: Cache inventory dependencies
+      - *checkout-project
+      - *checkout-ci
+      - &cache-inventory
+        name: Cache inventory dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: .m1-ci/examples/can-inventory
@@ -816,6 +823,34 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY" \
             | awk '/^WARN / {print "::warning::" $0; next} /^(FAIL|ERROR) / {print "::error::" $0; next} 1'
 
+  can-interface:
+    name: CAN interface compatibility
+    if: inputs.can-interface != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the project that declares the DBC modules
+        if: inputs.project-file == ''
+        run: |
+          echo "::error::Set project-file when using can-interface."
+          exit 2
+
+      - *checkout-project
+      - *checkout-ci
+      - *cache-inventory
+      - name: Compare DBC frames and signals with the reviewed interface
+        shell: bash
+        working-directory: project
+        env:
+          PROJECT_FILE: ${{ inputs.project-file }}
+          CAN_INTERFACE: ${{ inputs.can-interface }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/.m1-ci/examples/can-inventory/target
+        run: |
+          set -euo pipefail
+          "$GITHUB_WORKSPACE/.m1-ci/hooks/m1-can-interface" \
+            --project="$PROJECT_FILE" --interface="$CAN_INTERFACE" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            | awk '/^(FAIL|ERROR) / {print "::error::" $0; next} 1'
+
   calibration:
     name: Calibration coverage (m1-cfg-export)
     if: inputs.calibration-file != '' || inputs.calibration-schema != '' || inputs.require-all-parameters
@@ -827,20 +862,8 @@ jobs:
           echo "::error::Set both project-file and calibration-file for calibration checks."
           exit 2
 
-      - name: Check out the project
-        uses: actions/checkout@v7
-        with:
-          path: project
-          persist-credentials: false
-
-      - name: Check out m1-ci
-        uses: actions/checkout@v7
-        with:
-          repository: ${{ inputs.m1-ci-repo }}
-          ref: ${{ inputs.m1-ci-ref }}
-          path: .m1-ci
-          persist-credentials: false
-
+      - *checkout-project
+      - *checkout-ci
       - name: Install the exporter from the type checker release
         uses: ./.m1-ci/.github/actions/install-m1-tool
         with:

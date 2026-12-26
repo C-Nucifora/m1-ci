@@ -13,7 +13,7 @@
 #         - id: m1-project-validate
 #         - id: m1-can-export-check
 #
-# Hooks use the same pinned tools as CI. The CAN budget hook builds the
+# Hooks use the same pinned tools as CI. Both CAN inventory hooks build the
 # bundled inventory with Cargo and a C compiler on first use.
 - id: m1-fmt
   name: m1-fmt (format check)
@@ -89,6 +89,20 @@
   entry: hooks/m1-regression
   language: script
   # A deleted reference or scenario must still trigger a check.
+  always_run: true
+  pass_filenames: false
+- id: m1-scenario
+  name: M1 timed responses and faults
+  description: Check firmware responses and periodic CAN traffic. Pass the suite path in args.
+  entry: hooks/m1-scenario
+  language: script
+  always_run: true
+  pass_filenames: false
+- id: m1-can-interface
+  name: CAN interface compatibility
+  description: Compare DBC frames and signals with a reviewed manifest. Pass --project and --interface in args.
+  entry: hooks/m1-can-interface
+  language: script
   always_run: true
   pass_filenames: false
 - id: m1-can-budget

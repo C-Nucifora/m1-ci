@@ -263,6 +263,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/regression.sh
+      - name: Check timing rules, fault windows and transmit intervals
+        run: python3 -I -B -m unittest discover -s tests -p 'scenario_*_test.py'
+      - name: Exercise simulated sensor failure and recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/scenarios.sh
       # m1-can is configured by the [dbc] section of the m1-tools.toml above the
       # working directory, not by arguments, so its hook is exercised from
       # INSIDE the dbc fixture (which carries the config, the .m1dbc source and
@@ -313,6 +319,7 @@ jobs:
       run-can-export-check: true
       can-suite: examples/virtual-can/suite.toml
       regression-suite: examples/regression/suite.toml
+      scenario-suite: examples/scenarios/suite.toml
       can-budget: examples/can-inventory/budget.toml
       calibration-file: examples/calibration-check/parameters.m1cfg
       require-all-parameters: true
@@ -321,8 +328,21 @@ jobs:
       m1-ci-repo: ${{ github.repository }}
       m1-ci-ref: ${{ github.sha }}
 
+  self-test-can-interface:
+    name: Self-test (DBC project)
+    uses: ./.github/workflows/check.yml
+    with:
+      project-file: examples/virtual-can-dbc/Project.m1prj
+      can-interface: examples/can-interface/interface.toml
+      run-fmt: false
+      run-lint: false
+      run-typecheck: false
+      run-project-validate: false
+      m1-ci-repo: ${{ github.repository }}
+      m1-ci-ref: ${{ github.sha }}
+
   self-test-can-budget:
-    name: Self-test (CAN receive budgets)
+    name: Self-test (CAN budgets and interface changes)
     runs-on: ubuntu-latest
     env:
       CARGO_TARGET_DIR: ${{ github.workspace }}/examples/can-inventory/target
@@ -333,6 +353,8 @@ jobs:
           workspaces: examples/can-inventory
       - name: Check target limits, bus warnings and incomplete inventories
         run: ./tests/can-budget.sh
+      - name: Check frame and signal changes against a reviewed manifest
+        run: ./tests/can-interface.sh
 
   # The complement: a deliberately broken fixture must make the gate fail. We run
   # the linter directly and assert a non-zero exit, so a regression that silently

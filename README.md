@@ -43,16 +43,18 @@ instead of revealing failures one at a time:
 | DBC export check (opt-in, `run-can-export-check`) | `m1-can export --check` | a committed `.dbc` export has gone stale against its `.m1dbc` source (no-op when `m1-tools.toml` has no `[dbc]` section) |
 | [Virtual CAN](#virtual-can) (opt-in, `can-suite`) | `m1-eval` | a case cannot run, or the observed frames, timing or channel samples differ from the suite |
 | [Simulation regression](#simulation-regression) (opt-in, `regression-suite`) | `m1-eval` | a run differs from its reviewed reference or the check cannot reproduce the inputs |
+| [Timed responses and faults](#timed-responses-and-faults) (opt-in, `scenario-suite`) | `m1-eval` | an output misses a deadline, a trigger never occurs, a fault changes no input or a CAN transmission misses its schedule |
+| [CAN interface compatibility](#can-interface-compatibility) (opt-in, `can-interface`) | Bundled CAN inventory | a DBC frame or signal differs from the reviewed interface, or the checker cannot establish the layout |
 | [CAN receive budgets](#can-receive-budgets) (opt-in, `can-budget`) | Bundled CAN inventory | a source count exceeds its limit, the target has no budget or the checker cannot establish a required count |
 | [Calibration coverage](#calibration-coverage) (opt-in, `calibration-file`) | `m1-cfg-export` | the XML or optional schema check fails, or a required parameter is missing |
 
-The virtual CAN, regression, CAN budget and calibration checks require a
-revision newer than `v0.37.1`. To try a development revision on GitHub,
+The simulation, CAN inventory and calibration checks require a revision
+newer than `v0.37.1`. To try a development revision on GitHub,
 pin `uses` and `m1-ci-ref` to the same commit. For a fork, set `m1-ci-repo`
 to its owner and repository. Pin pre-commit's `rev` to that commit too.
 
 Script diagnostics appear on the affected pull request lines. The simulation
-and budget jobs write results to the job summary. GitHub can display
+and CAN inventory jobs write results to the job summary. GitHub can display
 workflow input paths, so keep sensitive names out of those paths.
 If a `parameters.m1cfg` sits beside your `Project.m1prj`, the
 type checker auto-discovers it, so the type check is parameter-type-aware
@@ -159,6 +161,54 @@ Keep them with the project you tested. The job uploads no traces. Use
 The [regression guide](examples/regression/README.md) covers tolerances,
 input changes and how to review an update.
 
+## Timed responses and faults
+
+Check how long firmware takes to react when a sensor stops sending frames.
+The [example suite](examples/scenarios/suite.toml) drops three readings,
+checks that the controller clears its valid flag within 20 ms of the first
+miss and verifies recovery after two fresh readings. A separate rule
+checks that the controller sends a status frame every 10 ms throughout.
+
+```sh
+./hooks/m1-scenario examples/scenarios/suite.toml
+```
+
+```yaml
+with:
+  scenario-suite: checks/scenarios/suite.toml
+```
+
+Use Python 3.11 or newer and an authenticated GitHub CLI for the hook.
+The [scenario guide](examples/scenarios/README.md) covers response deadlines,
+hold times, periodic CAN traffic and the five ways to change simulated inputs.
+The job runs each case offline and reports failed rules by number.
+
+## CAN interface compatibility
+
+Catch a changed CAN identifier, bit layout or conversion factor before
+another device starts interpreting the same bytes differently. Use
+`project-file` to select the project and `can-interface` to supply a
+reviewed description of its DBC frames and signals.
+
+```yaml
+with:
+  project-file: Project.m1prj
+  can-interface: checks/can/interface.toml
+```
+
+Try the [thermometer interface](examples/can-interface/interface.toml)
+with Rust 1.88 or newer, Cargo and a C compiler.
+
+```sh
+./hooks/m1-can-interface --project examples/virtual-can-dbc/Project.m1prj \
+  --interface examples/can-interface/interface.toml
+```
+
+Use `--record` locally to create a new manifest. Review it before committing
+it to the project. The [interface guide](examples/can-interface/README.md)
+lists the fields and explains the literal bus requirement. Use a scenario
+to check transmit timing or exercise raw `CanComms` calls.
+
 ## CAN receive budgets
 
 Use `project-file` to select a project and `can-budget` to set limits for
@@ -217,7 +267,7 @@ Keep the workflow and [pre-commit](https://pre-commit.com) hooks on the
 same tag to use the same versions locally and in CI.
 
 Setting `tools-version: latest` in CI overrides the pins for downloaded
-tools. The CAN budget job and hook always build the bundled inventory from
+tools. The CAN budget and interface checks build the bundled inventory from
 its [Cargo lockfile](examples/can-inventory/Cargo.lock).
 
 Add the hooks you need to `.pre-commit-config.yaml`.
@@ -237,6 +287,10 @@ repos:
       #   args: [checks/can/suite.toml]
       # - id: m1-regression
       #   args: [checks/regression/suite.toml]
+      # - id: m1-scenario
+      #   args: [checks/scenarios/suite.toml]
+      # - id: m1-can-interface
+      #   args: [--project, Project.m1prj, --interface, checks/can/interface.toml]
       # - id: m1-can-budget
       #   args: [--project, Project.m1prj, --budget, checks/can/budget.toml]
       # - id: m1-calibration-check
@@ -252,6 +306,8 @@ repos:
 | `m1-can-export-check` | `m1-can export --check` | `*.m1dbc`, `*.dbc`, `m1-tools.toml` |
 | `m1-can-simulate` | Runs the suite in `args` with `m1-eval` | Every commit when enabled, including deletions |
 | `m1-regression` | Compares the suite in `args` with reviewed samples and optional CAN traffic | Every commit when enabled, including deletions |
+| `m1-scenario` | Tests timed responses, simulated faults and CAN transmit periods | Every commit when enabled, including deletions |
+| `m1-can-interface` | Compares DBC frames and signals with the reviewed manifest in `args` | Every commit when enabled, including deletions |
 | `m1-can-budget` | Checks the project and budget in `args` | Every commit when enabled, including deletions |
 | `m1-calibration-check` | Checks the project and calibration in `args` | Every commit when enabled, including deletions |
 
