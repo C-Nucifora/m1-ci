@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# The budget checker ships as source with m1-ci. Build the locked crate from
+# its own directory so Cargo never looks up configuration in the M1 project.
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+
+# The standalone inventory supports a report without a budget. A missing
+# pre-commit argument must never silently turn this gate into that report.
+budget=false
+for arg in "$@"; do
+  case "$arg" in
+    --budget|--budget=*|-h|--help) budget=true ;;
+  esac
+done
+if [ "$budget" != true ]; then
+  echo "Usage: m1-can-budget --project Project.m1prj --budget budget.toml [--fail-on-warning]" >&2
+  exit 2
+fi
+
+target="${CARGO_TARGET_DIR:-$CACHE_DIR/can-inventory}"
+mkdir -p "$target"
+target="$(cd "$target" && pwd)"
+if ! (
+  cd "$REPO_DIR/examples/can-inventory" || exit 2
+  cargo build --quiet --locked --release --target-dir "$target"
+); then
+  echo "Could not build the CAN inventory. Check Cargo, Rust and the C compiler." >&2
+  exit 2
+fi
+exec "$target/release/can-inventory" "$@"

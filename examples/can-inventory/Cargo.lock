@@ -89,8 +89,12 @@ dependencies = [
  "clap",
  "m1-can",
  "m1-core",
+ "m1-project",
  "m1-typecheck",
  "m1-workspace",
+ "roxmltree",
+ "serde",
+ "toml",
 ]
 
 [[package]]
