@@ -122,6 +122,14 @@ repository. Use `--details` only for local debugging since it prints values
 and evaluator diagnostics. See the [suite guide](examples/virtual-can/README.md)
 for the file format and exit codes.
 
+### Count receive sites
+
+The standalone [CAN receive inventory](examples/can-inventory/README.md)
+counts raw receive-open sites, unresolved filters and DBC receive definitions.
+It prints counts by default. Use the report to review changes to a project.
+One call site can execute many times or never run, so only the target can
+confirm how many receive resources the ECU allocates.
+
 ## One pin, one toolchain
 
 The tool versions are pinned by each m1-ci release
