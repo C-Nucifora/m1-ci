@@ -98,6 +98,20 @@
   language: script
   always_run: true
   pass_filenames: false
+- id: m1-conformance
+  name: M1 Sim conformance
+  description: Replay each capture with the pinned evaluator. Pass the suite path in args.
+  entry: hooks/m1-conformance
+  language: script
+  always_run: true
+  pass_filenames: false
+- id: m1-release-verify
+  name: Firmware release manifest
+  description: Verify the approved manifest.json and listed files. Pass the release TOML path in args.
+  entry: hooks/m1-release-verify
+  language: script
+  always_run: true
+  pass_filenames: false
 - id: m1-can-interface
   name: CAN interface compatibility
   description: Compare DBC frames and signals with a reviewed manifest. Pass --project and --interface in args.

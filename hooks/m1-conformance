@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset CDPATH
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+
+# Only the standalone runner offers a synthetic demonstration.
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  echo "Usage: m1-conformance SUITE.toml" >&2
+  exit 2
+fi
+bin="$(ensure_tool m1-eval)"
+exec python3 -I -B "$REPO_DIR/scripts/check-conformance.py" --eval-bin "$bin" -- "$1"

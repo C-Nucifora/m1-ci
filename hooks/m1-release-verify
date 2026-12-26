@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset CDPATH
+if [ "$#" -ne 1 ] || [ -z "$1" ]; then
+  echo "Usage: m1-release-verify RELEASE.toml" >&2
+  exit 2
+fi
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+exec python3 -I -B "$repo/scripts/firmware-release.py" verify -- "$1"

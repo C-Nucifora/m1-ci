@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<MoTeCM1BuildSession>
+ <Project Name="Synthetic filter" TargetHardware="ecu120">
+  <ComponentStream>
+   <List>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Filter"/>
+    <Component Classname="BuiltIn.Channel" Name="Root.Filter.Input">
+     <Props Type="f32"/>
+    </Component>
+    <Component Classname="BuiltIn.Channel" Name="Root.Filter.Output">
+     <Props Type="f32"/>
+    </Component>
+    <Component Classname="BuiltIn.FuncUser" Filename="Half Step.m1scr" Name="Root.Filter.Update"/>
+   </List>
+  </ComponentStream>
+ </Project>
+</MoTeCM1BuildSession>
