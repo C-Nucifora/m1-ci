@@ -111,6 +111,27 @@ def evaluate(binary, root, case, details):
             return json.load(stream)
 
 
+def check_clock(trace, ticks, rate, scenario, details):
+    compare("tick count", ticks, len(trace["time"]), details)
+    for i, time in enumerate(trace["time"]):
+        if not number(time) or not math.isclose(time, i / rate, rel_tol=0, abs_tol=1e-12):
+            raise Mismatch(f"time grid at tick {i}")
+    if ticks != 1:
+        return
+
+    # One sample at t=0 gives no period. Whole-project runs record the
+    # scheduler's period. Function and cone runs pin their rate in the input.
+    if trace.get("schedule_executions"):
+        period = trace["schedule_executions"][0]["base_period_s"]
+        if not math.isclose(period, 1 / rate, rel_tol=0, abs_tol=1e-12):
+            raise Mismatch("base rate")
+    else:
+        path = scenario.resolve()
+        with path.open("rb") as stream:
+            data = json.load(stream) if path.suffix.lower() == ".json" else tomllib.load(stream)
+        compare("base rate", rate, data["base_rate_hz"], details)
+
+
 def check_case(args, case):
     keys = {"project", "scenario", "config", "ticks", "base_rate_hz", "events", "channels"}
     require(isinstance(case, dict) and case.keys() <= keys, "unknown case field")
@@ -135,7 +156,8 @@ def check_case(args, case):
             "each channel needs one numeric or boolean sample per tick",
         )
 
-    trace = evaluate(args.eval_bin, args.suite.resolve().parent, case, args.details)
+    root = args.suite.resolve().parent
+    trace = evaluate(args.eval_bin, root, case, args.details)
     require(
         isinstance(trace, dict)
         and isinstance(trace.get("can"), list)
@@ -151,15 +173,7 @@ def check_case(args, case):
         ),
         "no virtual CAN calls ran",
     )
-    compare("tick count", ticks, len(trace["time"]), args.details)
-    for i, time in enumerate(trace["time"]):
-        if not number(time) or not math.isclose(time, i / rate, rel_tol=0, abs_tol=1e-12):
-            raise Mismatch(f"time grid at tick {i}")
-    # A single time sample at 0 cannot distinguish two different tick rates.
-    if ticks == 1 and trace.get("schedule_executions"):
-        period = trace["schedule_executions"][0]["base_period_s"]
-        if not math.isclose(period, 1 / rate, rel_tol=0, abs_tol=1e-12):
-            raise Mismatch("base rate")
+    check_clock(trace, ticks, rate, root / case["scenario"], args.details)
 
     actual = trace["can"]
     for i, (want, got) in enumerate(zip(events, actual), 1):
