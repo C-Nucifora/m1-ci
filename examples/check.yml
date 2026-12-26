@@ -10,6 +10,11 @@ on:
 
 jobs:
   check:
+    # Revisions after v0.37.1 support an explicitly read-only caller.
+    # Grant security-events: write only when enabling SARIF uploads.
+    # permissions:
+    #   contents: read
+    #   security-events: write
     # Pin m1-ci to a release tag, not @main — the tag freezes the M1 toolchain
     # versions this workflow installs, so a new (stricter) tool release can't
     # break your CI without you bumping this tag deliberately. Keep this in step
@@ -62,5 +67,4 @@ jobs:
       #   sync with their .m1dbc sources (m1-can export --check)? Opt-in: turn it
       #   on if you commit .dbc exports and configure them in the `[dbc]` section
       #   of your m1-tools.toml. Without that section it is a clean no-op.
-      # sarif-upload: true   # lint findings -> GitHub code scanning; the calling
-      #   job must grant `permissions: security-events: write`
+      # sarif-upload: true   # Publish lint and type findings to code scanning.

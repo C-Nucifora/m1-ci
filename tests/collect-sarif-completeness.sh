@@ -37,13 +37,9 @@ def field(step, name):
 
 
 def eligible(expression, collector, render_id, count, outcome, render_outcome,
-             prior_failed, upload=True, cancelled=False):
-    # Project only this workflow's conjunctions. Unknown syntax must fail loudly.
+             prior_failed=False, cancelled=False):
+    # Independent report jobs use the default success() guard on each step.
     terms = {
-        "inputs.sarif-upload": upload,
-        "!cancelled()": not cancelled,
-        "success()": not prior_failed,
-        "failure()": prior_failed,
         f"steps.{collector}.outcome == 'success'": outcome == "success",
         f"steps.{collector}.outputs.count != ''": count != "",
         f"steps.{collector}.outputs.count != '0'": count != "0",
@@ -51,10 +47,11 @@ def eligible(expression, collector, render_id, count, outcome, render_outcome,
     }
     parts = expression.split(" && ")
     assert all(part in terms for part in parts), expression
-    # Actions implicitly adds success() unless an explicit status function exists.
-    if prior_failed and not re.search(r"(?:cancelled|success|failure|always)\(\)", expression):
-        return False
-    return all(terms[part] for part in parts)
+    return not (prior_failed or cancelled) and all(terms[part] for part in parts)
+
+
+def job_body(workflow, key):
+    return re.search(r"^  " + key + r":\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S).group(1)
 
 
 collect = body((repo / ".github/actions/collect-scripts/action.yml").read_text())
@@ -98,26 +95,43 @@ sys.exit(status)
 ''')
         fake.chmod(0o755)
 
-    for job, tool, gate_name, collector in [
-            ("lint", "m1-lint", "Lint (m1-lint)", "collect-sarif"),
-            ("typecheck", "m1-typecheck", "Type check (m1-typecheck)", "collect")]:
-        job_text = re.search(r"^  " + job + r":\n(.*?)(?=^  [\w-]+:|\Z)", workflow, re.M | re.S).group(1)
-        steps = re.split(r"(?=^      - (?:name|uses): )", job_text, flags=re.M)
+    # GitHub checks requested permissions even on jobs it will skip. Every
+    # ordinary check stays read-only. Only the two opt-in jobs inherit scopes.
+    assert not re.search(r"^permissions:", workflow, re.M)
+    for key in re.findall(r"^  ([a-z-]+):$", workflow.split("\njobs:\n", 1)[1], re.M):
+        if key not in ("lint-sarif", "typecheck-sarif"):
+            check = job_body(workflow, key)
+            assert re.search(r"^    permissions: (?:\*read-only|&read-only\n      contents: read)$", check, re.M), key
+    assert "security-events: write" not in re.sub(r"#.*", "", workflow.split("\njobs:\n", 1)[1])
+
+    collector = "collect"
+    for job, tool, gate_name in [
+            ("lint", "m1-lint", "Lint (m1-lint)"),
+            ("typecheck", "m1-typecheck", "Type check (m1-typecheck)")]:
+        gate_text = job_body(workflow, job)
+        steps = re.split(r"(?=^      - (?:name|uses): )", gate_text, flags=re.M)
         gate = next(step for step in steps if step.startswith("      - name: " + gate_name + "\n"))
+        report = job_body(workflow, job + "-sarif")
+        assert f"    if: inputs.sarif-upload && inputs.run-{job}\n" in report
+        assert "    permissions:" not in report and "    needs:" not in report
+        assert "changed-only:" not in report
+        assert f"- *install-{job}\n" in report
+        assert "- &collect-sarif\n" in report or "- *collect-sarif\n" in report
+        steps = re.split(r"(?=^      - (?:name|uses): )", report, flags=re.M)
         renderer = next(step for step in steps if "id: render-sarif-" in step)
         uploader = next(step for step in steps if step.startswith("      - name: Upload SARIF to code scanning\n"))
         render_id = field(renderer, "id")
         render_if, upload_if = field(renderer, "if"), field(uploader, "if")
 
-        # Test each gate independently, even if a stale successful render exists.
+        # Even a stale successful render must not bypass incomplete collection.
         for expression in (render_if, upload_if):
             for outcome, count in [("failure", ""), ("failure", "2"), ("skipped", "2"),
                                    ("success", ""), ("success", "0")]:
-                assert not eligible(expression, collector, render_id, count, outcome, "success", True), (job, expression, outcome, count)
-            assert eligible(expression, collector, render_id, "2", "success", "success", True), (job, "findings must still upload")
-            assert not eligible(expression, collector, render_id, "2", "success", "success", False, upload=False)
-            assert not eligible(expression, collector, render_id, "2", "success", "success", False, cancelled=True)
-        assert not eligible(upload_if, collector, render_id, "2", "success", "failure", True)
+                assert not eligible(expression, collector, render_id, count, outcome, "success"), (job, expression, outcome, count)
+            assert eligible(expression, collector, render_id, "2", "success", "success")
+            assert not eligible(expression, collector, render_id, "2", "success", "success", prior_failed=True)
+            assert not eligible(expression, collector, render_id, "2", "success", "success", cancelled=True)
+        assert not eligible(upload_if, collector, render_id, "2", "success", "failure")
 
         for label, find_mode, diagnostic_status, render_status in [
                 ("partial", "partial", 1, 1), ("clean", "complete", 0, 0),
@@ -161,21 +175,17 @@ sys.exit(status)
                 assert listing.read_bytes() == b"".join(os.fsencode(path) + b"\0" for path in wanted)
                 assert count == str(len(wanted)), count
 
-            gate_failed = False
             if outcome == "success" and count != "0":
                 diagnostics = run(body(gate))
                 assert diagnostics.returncode == (123 if diagnostic_status else 0), diagnostics
-                gate_failed = diagnostics.returncode != 0
-            if job == "lint":
-                full = next(step for step in steps if "id: collect-sarif\n" in step)
-                assert eligible(field(full, "if"), collector, render_id, count, outcome, "skipped", gate_failed)
-                # The real lint workflow re-collects the full tree after findings.
-                output.write_text("")
-                recollected = run(collect)
-                assert recollected.returncode == collected.returncode, recollected
-                if find_mode == "partial":
-                    assert not list(case.glob("m1-scripts.*")) and output.read_text() == ""
-            prior_failed = gate_failed or outcome != "success"
+            # Each independent SARIF job collects the full tree again, even
+            # when the diagnostic job found errors. Its own failures must block.
+            output.write_text("")
+            recollected = run(collect)
+            assert recollected.returncode == collected.returncode, recollected
+            if find_mode == "partial":
+                assert not list(case.glob("m1-scripts.*")) and output.read_text() == ""
+            prior_failed = recollected.returncode != 0
             rendered = None
             if eligible(render_if, collector, render_id, count, outcome, "skipped", prior_failed):
                 rendered = run(render)

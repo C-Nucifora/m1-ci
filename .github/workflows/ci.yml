@@ -330,6 +330,10 @@ jobs:
 
   self-test-can-interface:
     name: Self-test (DBC project)
+    # GitHub validates all nested job grants, even when a check is disabled.
+    # This caller must work without granting access to code scanning.
+    permissions:
+      contents: read
     uses: ./.github/workflows/check.yml
     with:
       project-file: examples/virtual-can-dbc/Project.m1prj

@@ -63,16 +63,37 @@ with no extra configuration.
 Notable inputs (see [`check.yml`](.github/workflows/check.yml) for the full
 list and current defaults): `fail-on-warning` to also fail on
 warning-severity diagnostics (honoured by every check, `m1-fmt` included),
-`sarif-upload` to push lint findings to GitHub code scanning (grant
-`permissions: security-events: write`), `changed-files-only` to run the fmt
+`sarif-upload` to send lint and type findings to GitHub code scanning,
+`changed-files-only` to run the fmt
 and lint gates on just the PR's changed scripts, `lint-baseline` to gate on
 only *new* lint findings (the incremental-adoption path, below), per-check
 `run-*` switches, and per-tool version overrides.
 
-`changed-files-only` narrows only the fmt/lint **gates**, never the
-`sarif-upload` — the SARIF always covers the full project. A code-scanning
-category replaces its prior analysis, so a partial upload would wrongly report
-untouched files' pre-existing alerts as fixed.
+### Workflow permissions
+
+With this revision, the checks run with `contents: read`. Older revisions
+including `v0.37.1` can reject an explicitly read-only caller even when
+uploads are disabled.
+
+To publish findings to GitHub code scanning, enable `sarif-upload` and
+grant these permissions on the calling job. Only the upload jobs inherit
+the caller's token permissions. Give the caller just the scopes it needs.
+
+```yaml
+jobs:
+  check:
+    permissions:
+      contents: read
+      security-events: write
+    uses: C-Nucifora/m1-ci/.github/workflows/check.yml@vX.Y.Z
+    with:
+      sarif-upload: true
+```
+
+Each enabled tool gets its own upload job alongside the diagnostic check.
+Findings can still reach code scanning when a check fails. Each upload
+uses the full project, even with `changed-files-only`. A partial upload
+could incorrectly close alerts on unchanged files.
 
 ### Turning the lint gate on for an existing project
 

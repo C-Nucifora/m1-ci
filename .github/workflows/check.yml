@@ -12,6 +12,8 @@ name: M1 Check
 #
 #   jobs:
 #     check:
+#       permissions:
+#         contents: read
 #       uses: C-Nucifora/m1-ci/.github/workflows/check.yml@vX.Y.Z
 #       with:
 #         scripts-path: Scripts
@@ -211,17 +213,16 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
-# This reusable workflow only reads the caller's checkout and downloads public
-# tool release binaries — no write scopes required.
-permissions:
-  contents: read
-
+# GitHub validates job permissions before evaluating an if condition. Keep
+# each check read-only. Only the opt-in SARIF jobs inherit the caller's grant.
 jobs:
   fmt:
     name: Format check (m1-fmt)
     # Skip the whole job (neutral, not failed) when the caller disables it.
     if: inputs.run-fmt
     runs-on: ubuntu-latest
+    permissions: &read-only
+      contents: read
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
@@ -307,12 +308,7 @@ jobs:
     name: Lint (m1-lint)
     if: inputs.run-lint
     runs-on: ubuntu-latest
-    # security-events is only exercised when sarif-upload is enabled; the
-    # effective token is the intersection with what the CALLER granted, so
-    # callers that never enable SARIF are unaffected by requesting it here.
-    permissions:
-      contents: read
-      security-events: write
+    permissions: *read-only
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
@@ -326,7 +322,8 @@ jobs:
           ref: ${{ inputs.m1-ci-ref }}
           path: .m1-ci
 
-      - name: Install m1-lint
+      - &install-lint
+        name: Install m1-lint
         uses: ./.m1-ci/.github/actions/install-m1-tool
         with:
           tool: m1-lint
@@ -385,61 +382,11 @@ jobs:
             exit 1
           fi
 
-      # Opt-in (#26): the lint findings, re-rendered as SARIF 2.1.0 (m1-lint
-      # --format sarif, C-Nucifora/m1-lint#109) and uploaded to GitHub code
-      # scanning — Security-tab alerts, per-rule dismissal, new-alert diffing
-      # on PRs.
-      #
-      # SARIF must cover the WHOLE project, never the changed-files-only subset.
-      # A code-scanning category REPLACES its prior analysis, so uploading a
-      # narrowed file set marks every untouched file's pre-existing alert as
-      # "fixed" on the next PR. The gate above may run on the changed subset for
-      # speed, but the SARIF is re-collected over the full tree here (changed-only
-      # defaults false) so the uploaded analysis is always complete — a no-op
-      # re-collect when changed-files-only is off. Runs even after the gate fails
-      # on findings: those findings are exactly what should reach code scanning.
-      - name: Collect scripts for SARIF (full tree)
-        id: collect-sarif
-        if: inputs.sarif-upload && !cancelled()
-        uses: ./.m1-ci/.github/actions/collect-scripts
-        with:
-          scripts-path: ${{ inputs.scripts-path }}
-          exclude-dir: .m1-ci
-
-      # The SARIF aggregation + structural guard lives in the render-sarif
-      # composite action so the lint and typecheck render steps share one
-      # canonical source (the body was structurally identical, differing only in
-      # the tool name and the optional extra flag+value — see the action). Here
-      # the extra flag mirrors the gate's baseline: applying the same --baseline
-      # keeps a finding the lint gate suppresses ALSO suppressed in the SARIF
-      # uploaded to code scanning, otherwise the Security tab would resurface
-      # exactly the pre-existing backlog the baseline exists to hide.
-      - name: Render SARIF (m1-lint --format sarif)
-        id: render-sarif-lint
-        if: inputs.sarif-upload && steps.collect-sarif.outcome == 'success' && steps.collect-sarif.outputs.count != '' && steps.collect-sarif.outputs.count != '0' && !cancelled()
-        uses: ./.m1-ci/.github/actions/render-sarif
-        with:
-          tool: m1-lint
-          extra-flag: ${{ inputs.lint-baseline != '' && '--baseline' || '' }}
-          extra-value: ${{ inputs.lint-baseline }}
-
-      # Upload only once Render produced a valid SARIF (#53): !cancelled() alone
-      # is true on Render *failure* too, which would let upload-sarif emit a
-      # second "SARIF file is empty" error masking the real one. Keep
-      # !cancelled() so the step still runs after the lint step fails on findings
-      # (an `if:` with no status function gets an implicit success(), which is
-      # false then). Require complete collection and a successful render.
-      - name: Upload SARIF to code scanning
-        if: inputs.sarif-upload && steps.collect-sarif.outcome == 'success' && steps.collect-sarif.outputs.count != '' && steps.collect-sarif.outputs.count != '0' && !cancelled() && steps.render-sarif-lint.outcome == 'success'
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: ${{ runner.temp }}/m1-lint.sarif
-          category: m1-lint
-
   project-validate:
     name: Project validation (m1-project)
     if: inputs.run-project-validate
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
@@ -556,13 +503,7 @@ jobs:
     name: Type check (m1-typecheck)
     if: inputs.run-typecheck
     runs-on: ubuntu-latest
-    # See the lint job: security-events is only exercised when sarif-upload
-    # is enabled, and the effective token is the intersection with the
-    # caller's grant. Without this the upload-sarif step fails with
-    # "Resource not accessible by integration".
-    permissions:
-      contents: read
-      security-events: write
+    permissions: *read-only
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
@@ -576,7 +517,8 @@ jobs:
           ref: ${{ inputs.m1-ci-ref }}
           path: .m1-ci
 
-      - name: Install m1-typecheck
+      - &install-typecheck
+        name: Install m1-typecheck
         uses: ./.m1-ci/.github/actions/install-m1-tool
         with:
           tool: m1-typecheck
@@ -622,38 +564,12 @@ jobs:
             exit 1
           fi
 
-      # See the lint job: the same file set re-rendered as SARIF 2.1.0
-      # (m1-typecheck --format sarif, C-Nucifora/m1-typecheck#185) via the shared
-      # render-sarif composite action (one canonical SARIF-aggregation source) and
-      # uploaded under its own category, so type findings — including the
-      # M1-Build-parity errors — reach code scanning alongside the lint ones (#37).
-      # The extra flag carries --project so the render uses the same project
-      # context the gate did. Runs even when the check step above failed on
-      # findings.
-      - name: Render SARIF (m1-typecheck --format sarif)
-        id: render-sarif-typecheck
-        if: inputs.sarif-upload && steps.collect.outcome == 'success' && steps.collect.outputs.count != '' && steps.collect.outputs.count != '0' && !cancelled()
-        uses: ./.m1-ci/.github/actions/render-sarif
-        with:
-          tool: m1-typecheck
-          extra-flag: ${{ inputs.project-file != '' && '--project' || '' }}
-          extra-value: ${{ inputs.project-file }}
-
-      # See the lint job (#53): keep !cancelled() so the step still runs after
-      # the check step fails on findings. Require complete collection and a
-      # successful render so an incomplete analysis cannot replace old alerts.
-      - name: Upload SARIF to code scanning
-        if: inputs.sarif-upload && steps.collect.outcome == 'success' && steps.collect.outputs.count != '' && steps.collect.outputs.count != '0' && !cancelled() && steps.render-sarif-typecheck.outcome == 'success'
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: ${{ runner.temp }}/m1-typecheck.sarif
-          category: m1-typecheck
-
   can-export-check:
     name: DBC export check (m1-can)
     # Opt-in: not every project commits .dbc exports (see run-can-export-check).
     if: inputs.run-can-export-check
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
@@ -699,6 +615,7 @@ jobs:
     name: Virtual CAN (m1-eval)
     if: inputs.can-suite != ''
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       # m1-eval recursively loads scripts and DBCs beside the project file.
       # Keep m1-ci's own fixtures outside that tree, even for a root project.
@@ -740,6 +657,7 @@ jobs:
     name: Simulation regression (m1-eval)
     if: inputs.regression-suite != ''
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       # Keep m1-ci's fixtures outside the evaluator's project search.
       - *checkout-project
@@ -763,6 +681,7 @@ jobs:
     name: Timed responses and faults (m1-eval)
     if: inputs.scenario-suite != ''
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       - *checkout-project
       - *checkout-ci
@@ -785,6 +704,7 @@ jobs:
     name: CAN receive budgets
     if: inputs.can-budget != ''
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       - name: Require the project that selects the hardware target
         if: inputs.project-file == ''
@@ -827,6 +747,7 @@ jobs:
     name: CAN interface compatibility
     if: inputs.can-interface != ''
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       - name: Require the project that declares the DBC modules
         if: inputs.project-file == ''
@@ -855,6 +776,7 @@ jobs:
     name: Calibration coverage (m1-cfg-export)
     if: inputs.calibration-file != '' || inputs.calibration-schema != '' || inputs.require-all-parameters
     runs-on: ubuntu-latest
+    permissions: *read-only
     steps:
       - name: Require an explicit project and calibration pair
         if: inputs.project-file == '' || inputs.calibration-file == ''
@@ -896,3 +818,70 @@ jobs:
           if [ "$REQUIRE_ALL" = true ]; then flags+=(--require-all); fi
           python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-calibration.py" \
             "${flags[@]}" -- "$PROJECT_FILE" "$CALIBRATION_FILE" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The caller grants contents: read and security-events: write for uploads.
+  # An explicit write request here would also block read-only callers that
+  # skip these jobs. Run independently so findings never prevent an upload.
+  # Collect the full tree for each category. A partial analysis would close
+  # alerts on unchanged files when it replaces the previous analysis.
+  lint-sarif:
+    name: Upload lint findings
+    if: inputs.sarif-upload && inputs.run-lint
+    runs-on: ubuntu-latest
+    steps:
+      - &checkout-sarif
+        name: Check out the project
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - *checkout-ci
+      - *install-lint
+      - &collect-sarif
+        name: Collect all scripts for code scanning
+        id: collect
+        uses: ./.m1-ci/.github/actions/collect-scripts
+        with:
+          scripts-path: ${{ inputs.scripts-path }}
+          exclude-dir: .m1-ci
+
+      - name: Render SARIF (m1-lint --format sarif)
+        id: render-sarif-lint
+        if: steps.collect.outcome == 'success' && steps.collect.outputs.count != '' && steps.collect.outputs.count != '0'
+        uses: ./.m1-ci/.github/actions/render-sarif
+        with:
+          tool: m1-lint
+          extra-flag: ${{ inputs.lint-baseline != '' && '--baseline' || '' }}
+          extra-value: ${{ inputs.lint-baseline }}
+
+      - name: Upload SARIF to code scanning
+        if: steps.collect.outcome == 'success' && steps.collect.outputs.count != '' && steps.collect.outputs.count != '0' && steps.render-sarif-lint.outcome == 'success'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ runner.temp }}/m1-lint.sarif
+          category: m1-lint
+
+  typecheck-sarif:
+    name: Upload type check findings
+    if: inputs.sarif-upload && inputs.run-typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout-sarif
+      - *checkout-ci
+      - *install-typecheck
+      - *collect-sarif
+
+      - name: Render SARIF (m1-typecheck --format sarif)
+        id: render-sarif-typecheck
+        if: steps.collect.outcome == 'success' && steps.collect.outputs.count != '' && steps.collect.outputs.count != '0'
+        uses: ./.m1-ci/.github/actions/render-sarif
+        with:
+          tool: m1-typecheck
+          extra-flag: ${{ inputs.project-file != '' && '--project' || '' }}
+          extra-value: ${{ inputs.project-file }}
+
+      - name: Upload SARIF to code scanning
+        if: steps.collect.outcome == 'success' && steps.collect.outputs.count != '' && steps.collect.outputs.count != '0' && steps.render-sarif-typecheck.outcome == 'success'
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ runner.temp }}/m1-typecheck.sarif
+          category: m1-typecheck
