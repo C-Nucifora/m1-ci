@@ -1,0 +1,272 @@
+#!/usr/bin/env bash
+# Run the toolchain pinned by this m1-ci checkout from a consumer project.
+set -euo pipefail
+unset CDPATH
+# Follow a PATH symlink back to this checkout, including on macOS without readlink -f.
+entry="${BASH_SOURCE[0]}"
+while [ -L "$entry" ]; do
+  target="$(readlink "$entry")"
+  case "$target" in
+    /*) entry="$target" ;;
+    *) entry="$(dirname -- "$entry")/$target" ;;
+  esac
+done
+checkout="$(cd -P -- "$(dirname -- "$entry")/.." && pwd)"
+
+usage() {
+  cat <<'HELP'
+Usage: m1 COMMAND [ARGS...]
+
+  doctor [TOOL...]               Check cached versions offline
+  install [TOOL...]              Install pinned releases into the hook cache
+  init [DIR]                     Create m1-tools.toml without overwriting it
+  check [DIR] [--project FILE]   Check scripts and validate Project.m1prj
+  check FILE.m1prj               Check the project and scripts beside it
+  test regression SUITE.toml     Compare reviewed results
+  test scenario SUITE.toml       Check timed responses and faults
+  test can SUITE.toml            Check virtual CAN frames and samples
+  test conformance SUITE.toml    Require an M1 Sim capture for each case
+  release build RELEASE.toml     Create a local manifest for review
+  release verify RELEASE.toml    Check the reviewed manifest and files
+  simulate [ARGS...]             Run m1-eval
+  can|project|fmt|lint|typecheck [ARGS...]
+                                 Pass arguments to the pinned tool
+  --version                      Show the m1-ci version
+
+Tools: fmt, lint, typecheck, project, can, eval. Omit TOOL to select all.
+Use --details with regression, scenario or can, and --record with regression.
+See docs/cli.md for examples. Help and doctor never install tools.
+HELP
+}
+
+usage_error() {
+  printf "m1: %s\nRun 'm1 --help' for usage.\n" "$1" >&2
+  exit 2
+}
+
+# Only look up paths here. Even a cache hit in ensure_tool can call mkdir.
+cached_path() {
+  local ext=""
+  case "$(asset_suffix)" in *.exe) ext=.exe ;; esac
+  printf '%s/%s-%s%s\n' "$CACHE_DIR" "$1" "$2" "$ext"
+}
+
+pin() {
+  tool_version "$(printf '%s' "${1#m1-}" | tr '[:lower:]' '[:upper:]')"
+}
+
+manage_tools() {
+  local action="$1" name tool version bin status=0
+  shift
+  if [ "$#" -eq 0 ]; then
+    set -- fmt lint typecheck project can eval
+  fi
+  # Reject the whole request before installing anything.
+  for name in "$@"; do
+    case "${name#m1-}" in
+      fmt|lint|typecheck|project|can|eval) ;;
+      *) usage_error "Expected fmt, lint, typecheck, project, can or eval." ;;
+    esac
+  done
+
+  for name in "$@"; do
+    tool="m1-${name#m1-}"
+    version="$(pin "$tool")"
+    if [ "$action" = install ]; then
+      bin="$(ensure_tool "$tool")"
+    else
+      bin="$(cached_path "$tool" "$version")"
+      # Suite runners require stdlib TOML. Keep the probe isolated and read-only.
+      if [ "$tool" = m1-eval ] && ! python3 -I -B -S -c 'import tomllib' >/dev/null 2>&1; then
+        echo "m1 test needs Python 3.11 or newer with tomllib. Check python3 on PATH." >&2
+      fi
+    fi
+    if [ ! -f "$bin" ] || [ ! -x "$bin" ]; then
+      printf "%s %s missing. Run 'm1 install %s'.\n" "$tool" "$version" "${tool#m1-}"
+      status=1
+    elif ! check_tool_version "$bin" "$tool" "$version"; then
+      printf "%s %s failed its version check. Move '%s' aside and run 'm1 install %s'.\n" \
+        "$tool" "$version" "$bin" "${tool#m1-}"
+      status=1
+    else
+      printf '%s %s OK\n' "$tool" "$version"
+    fi
+  done
+  if [ "$action" = doctor ] && [ "$status" -ne 0 ]; then
+    echo "Downloads need curl and an authenticated GitHub CLI (gh auth login). Source builds need Cargo."
+  fi
+  return "$status"
+}
+
+init_config() (
+  [ "$#" -le 1 ] && [ -d "${1-.}" ] || usage_error "Expected an existing directory."
+  file="${1-.}/m1-tools.toml"
+  if [ -e "$file" ] || [ -L "$file" ]; then
+    echo "m1: m1-tools.toml already exists. No changes made." >&2
+    exit 1
+  fi
+  set -C
+  printf '%s\n' '[format]' 'indent_style = "tab"' 'brace_style = "allman"' > "$file"
+  echo "Created $file"
+)
+
+check_project() (
+  root=""
+  project=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --project)
+        [ -z "$project" ] && [ -n "${2:-}" ] || usage_error "Expected one --project FILE."
+        project="$2"
+        shift ;;
+      -*) usage_error "Unknown check option." ;;
+      *)
+        [ -z "$root" ] && [ -n "$1" ] || usage_error "Expected one script directory."
+        root="$1" ;;
+    esac
+    shift
+  done
+  if [ -z "$project" ] && [ -f "$root" ] && [[ "$root" == *.m1prj ]]; then
+    project="$root"
+    root=""
+  fi
+  if [ -n "$project" ]; then
+    [ -f "$project" ] || usage_error "Project file not found."
+    if [ -z "$root" ]; then root="$(dirname -- "$project")"; fi
+  elif [ -f "${root:-.}/Project.m1prj" ]; then
+    project="${root:-.}/Project.m1prj"
+  fi
+  [ -d "${root:-.}" ] || usage_error "Script directory not found."
+  root="$(cd -P -- "${root:-.}" && pwd)"
+
+  if [ -n "$project" ]; then
+    # Pass the same absolute path whether invoked from inside or outside the
+    # project. Calibration discovery walks the descriptor's ancestors.
+    directory="$(cd -P -- "$(dirname -- "$project")" && pwd)"
+    project="$directory/${project##*/}"
+  fi
+
+  # Never batch unrelated projects into a single type check. Collect and
+  # inspect the whole selection before any hook can print script contents.
+  temp="$(mktemp -d "${TMPDIR:-/tmp}/m1-check.XXXXXXXX")"
+  trap 'rm -f -- "$temp/inputs" "$temp/scripts"; rmdir -- "$temp"' EXIT
+  scripts="$temp/scripts"
+  find "$root" -type d \( -name .git -o -samefile "$REPO_DIR" \) -prune -o \
+    -type f \( -name '*.m1scr' -o -name 'Project.m1prj' \) -print0 > "$temp/inputs"
+  while IFS= read -r -d '' file; do
+    if [[ "$file" == *.m1scr ]]; then
+      printf '%s\0' "$file"
+    elif [ -z "$project" ] || [ ! "$file" -ef "$project" ]; then
+      usage_error "Select one project directory or its Scripts folder and --project FILE."
+    fi
+  done < "$temp/inputs" > "$scripts"
+
+  status=0
+  if [ -s "$scripts" ]; then
+    xargs -0 "$HOOKS_DIR/m1-fmt" < "$scripts" || status=1
+    xargs -0 "$HOOKS_DIR/m1-lint" < "$scripts" || status=1
+    if [ -n "$project" ]; then
+      xargs -0 "$HOOKS_DIR/m1-typecheck" --project "$project" < "$scripts" || status=1
+    else
+      xargs -0 "$HOOKS_DIR/m1-typecheck" < "$scripts" || status=1
+    fi
+  elif [ -z "$project" ]; then
+    usage_error "No .m1scr files or Project.m1prj found."
+  else
+    echo "No .m1scr files found. Checking the project only." >&2
+  fi
+  if [ -n "$project" ]; then
+    "$HOOKS_DIR/m1-project-validate" "$project" || status=1
+  else
+    echo "No Project.m1prj in the script directory. Use --project FILE to validate one." >&2
+  fi
+  exit "$status"
+)
+
+run_suite() {
+  local kind="${1:-}" hook arg suite=""
+  case "$kind" in
+    regression) hook=m1-regression ;;
+    scenario) hook=m1-scenario ;;
+    can|virtual-can) hook=m1-can-simulate ;;
+    conformance) hook=m1-conformance ;;
+    *) usage_error "Expected a regression, scenario, can or conformance suite." ;;
+  esac
+  shift
+  # The underlying Python runners also accept --eval-bin. Keep that choice
+  # with the hook, and pass only the public options through.
+  for arg in "$@"; do
+    case "$arg" in
+      --details) [ "$kind" != conformance ] || usage_error "Conformance takes only SUITE.toml." ;;
+      --record) [ "$kind" = regression ] || usage_error "Only regression supports --record." ;;
+      -*) usage_error "Unknown test option." ;;
+      *)
+        [ -z "$suite" ] && [ -n "$arg" ] || usage_error "Expected one suite file."
+        suite="$arg" ;;
+    esac
+  done
+  [ -f "$suite" ] || usage_error "Expected an existing suite file."
+  exec "$HOOKS_DIR/$hook" "$@"
+}
+
+run_tool() {
+  local tool="$1" bin version
+  shift
+  if [ "$show_help" = true ]; then
+    version="$(pin "$tool")"
+    bin="$(cached_path "$tool" "$version")"
+    if [ -f "$bin" ] && [ -x "$bin" ]; then
+      if ! check_tool_version "$bin" "$tool" "$version"; then
+        echo "m1: cached $tool failed its version check. Run m1 doctor." >&2
+        return 1
+      fi
+      exec "$bin" "$@"
+    fi
+    printf "Run 'm1 install %s' for %s help.\n" "${tool#m1-}" "$tool"
+    return 0
+  fi
+  bin="$(ensure_tool "$tool")"
+  exec "$bin" "$@"
+}
+
+command_name="${1:-help}"
+if [ "$#" -gt 0 ]; then shift; fi
+selected_tool=""
+case "$command_name" in
+  help|-h|--help) usage; exit 0 ;;
+  version|-V|--version) printf 'm1-ci %s\n' "$(<"$checkout/VERSION")"; exit 0 ;;
+  simulate) selected_tool=m1-eval ;;
+  release) exec python3 -I -B "$checkout/scripts/firmware-release.py" "$@" ;;
+  can|project|fmt|lint|typecheck) selected_tool="m1-$command_name" ;;
+  doctor|install|init|check|test) ;;
+  *) usage_error "Unknown command." ;;
+esac
+
+show_help=false
+verb=""
+for option in "$@"; do
+  case "$option" in
+    --) break ;;
+    -h|--help) show_help=true; break ;;
+    -*) ;;
+    *) if [ -z "$verb" ]; then verb="$option"; fi ;;
+  esac
+done
+# Both tools have a help subcommand. Project also allows flags before it.
+case "$command_name:$verb" in can:help|project:help) show_help=true ;; esac
+cache_home="${M1_CI_CACHE:-${XDG_CACHE_HOME:-${HOME:-}}}"
+if [ "$show_help" = true ] && { [ -z "$selected_tool" ] || [ -z "$cache_home" ]; }; then
+  usage
+  exit 0
+fi
+if [ "$command_name" = init ]; then init_config "$@"; exit 0; fi
+[ -n "$cache_home" ] || usage_error "Set HOME, XDG_CACHE_HOME or M1_CI_CACHE for the hook cache."
+
+# shellcheck source=hooks/lib.sh disable=SC1091
+. "$checkout/hooks/lib.sh"
+case "$command_name" in
+  doctor|install) manage_tools "$command_name" "$@" ;;
+  check) check_project "$@" ;;
+  test) run_suite "$@" ;;
+  *) run_tool "$selected_tool" "$@" ;;
+esac

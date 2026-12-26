@@ -74,7 +74,7 @@ on:
         type: string
         default: "v0.2.6"
       eval-version:
-        description: "m1-eval release for virtual CAN, regression and scenario suites."
+        description: "m1-eval release for virtual CAN, regression, conformance and scenario suites."
         type: string
         default: "v0.6.2"
       tools-version:
@@ -152,6 +152,19 @@ on:
           Cases can inject faults into simulated inputs and check recovery.
         type: string
         default: ""
+      conformance-suite:
+        description: >
+          Optional TOML suite of authorised M1 Sim captures. Require a capture
+          for every fixture. Keep its directory separate from scripts-path.
+          Report results by number without uploading data.
+        type: string
+        default: ""
+      release-file:
+        description: >
+          Optional release TOML in the caller's checkout. Verify the reviewed
+          manifest.json beside it against the listed files and tools.env pins.
+        type: string
+        default: ""
       can-interface:
         description: >
           Optional reviewed TOML manifest of DBC frames and signals.
@@ -226,6 +239,31 @@ jobs:
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
+
+      - &check-capture-paths
+        name: Keep reference captures out of diagnostics
+        if: inputs.conformance-suite != ''
+        shell: bash
+        env:
+          SUITE: ${{ inputs.conformance-suite }}
+          SCRIPTS: ${{ inputs.scripts-path }}
+          PROJECT: ${{ inputs.project-file }}
+        run: |
+          python3 -I -B - <<'PY'
+          import os, sys
+          from pathlib import Path
+
+          try:
+              captures = Path(os.environ["SUITE"]).resolve(strict=True).parent
+              scripts = Path(os.environ["SCRIPTS"]).resolve(strict=True)
+              project = os.environ["PROJECT"]
+              if scripts.is_relative_to(captures) or captures.is_relative_to(scripts):
+                  sys.exit("Keep conformance-suite in a directory separate from scripts-path.")
+              if project and Path(project).resolve(strict=True).is_relative_to(captures):
+                  sys.exit("Choose a project-file outside the capture directory.")
+          except (OSError, RuntimeError, ValueError):
+              sys.exit("Could not verify the conformance and diagnostic paths.")
+          PY
 
       # A reusable workflow's local `uses: ./…` paths resolve against the
       # caller's checkout, not m1-ci's, so we check m1-ci out into a sibling
@@ -313,6 +351,8 @@ jobs:
       - name: Check out the project
         uses: actions/checkout@v7
 
+      - *check-capture-paths
+
       # See the fmt job: m1-ci's composite actions aren't in the caller's
       # checkout, so load them from m1-ci at the pinned ref.
       - name: Check out m1-ci (for composite actions)
@@ -390,6 +430,8 @@ jobs:
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
+
+      - *check-capture-paths
 
       # See the fmt job: m1-ci's composite actions aren't in the caller's
       # checkout, so load them from m1-ci at the pinned ref.
@@ -507,6 +549,8 @@ jobs:
     steps:
       - name: Check out the project
         uses: actions/checkout@v7
+
+      - *check-capture-paths
 
       # See the fmt job: m1-ci's composite actions aren't in the caller's
       # checkout, so load them from m1-ci at the pinned ref.
@@ -700,6 +744,43 @@ jobs:
                      sub(/^- /, ""); print "::error::" $0; next
                    } 1'
 
+  conformance:
+    name: M1 Sim conformance
+    if: inputs.conformance-suite != ''
+    runs-on: ubuntu-latest
+    permissions: *read-only
+    steps:
+      - *checkout-project
+      - *checkout-ci
+      - *install-eval
+      - name: Replay each capture independently
+        shell: bash
+        working-directory: project
+        env:
+          CONFORMANCE_SUITE: ${{ inputs.conformance-suite }}
+        run: |
+          set -euo pipefail
+          python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/check-conformance.py" \
+            -- "$CONFORMANCE_SUITE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  firmware-release:
+    name: Firmware release manifest
+    if: inputs.release-file != ''
+    runs-on: ubuntu-latest
+    permissions: *read-only
+    steps:
+      - *checkout-project
+      - *checkout-ci
+      - name: Verify the reviewed files and tool pins
+        shell: bash
+        working-directory: project
+        env:
+          RELEASE_FILE: ${{ inputs.release-file }}
+        run: |
+          set -euo pipefail
+          python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/firmware-release.py" \
+            verify -- "$RELEASE_FILE" | tee -a "$GITHUB_STEP_SUMMARY"
+
   can-budget:
     name: CAN receive budgets
     if: inputs.can-budget != ''
@@ -834,6 +915,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - *check-capture-paths
       - *checkout-ci
       - *install-lint
       - &collect-sarif
@@ -866,6 +948,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - *checkout-sarif
+      - *check-capture-paths
       - *checkout-ci
       - *install-typecheck
       - *collect-sarif

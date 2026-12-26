@@ -3,8 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+  # Check stacked changes against their immediate base as well as main.
   pull_request:
-    branches: [main]
 
 # Least-privilege default: every job only reads the repo (and downloads public
 # release assets). Jobs opt into more only if they need it.
@@ -269,6 +269,32 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/scenarios.sh
+      - name: Check the local command and reject synthetic conformance evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./bin/m1 doctor fmt lint typecheck project eval
+          ./bin/m1 check tests/fixture
+          ./bin/m1 test regression examples/regression/suite.toml
+          . ./hooks/lib.sh
+          evaluator="$(ensure_tool m1-eval)"
+          suite=examples/conformance/suite.toml
+          python3 -I -B scripts/check-conformance.py --eval-bin "$evaluator" --synthetic "$suite"
+          code=0
+          ./bin/m1 test conformance "$suite" || code=$?
+          test "$code" = 1
+      - name: Verify a release and detect changed evidence
+        run: |
+          set -euo pipefail
+          cp -R examples/firmware-release "$RUNNER_TEMP/firmware release"
+          file="$RUNNER_TEMP/firmware release/release.toml"
+          ./bin/m1 release build "$file"
+          ./hooks/m1-release-verify "$file"
+          printf '\n' >> "$RUNNER_TEMP/firmware release/evidence/gain.csv"
+          code=0
+          ./bin/m1 release verify "$file" || code=$?
+          test "$code" = 1
       # m1-can is configured by the [dbc] section of the m1-tools.toml above the
       # working directory, not by arguments, so its hook is exercised from
       # INSIDE the dbc fixture (which carries the config, the .m1dbc source and
