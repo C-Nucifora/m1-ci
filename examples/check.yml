@@ -32,8 +32,12 @@ jobs:
       # project-version: v0.16.0
       # can-version: v0.2.6
       # eval-version: v0.6.2
-      # Virtual CAN and calibration need a release that includes these jobs.
+      # These opt-in checks require a release that includes the jobs.
       # can-suite: checks/can/suite.toml
+      # Compare reviewed channel samples and optional CAN traffic.
+      # regression-suite: checks/regression/suite.toml
+      # Match project-file's TargetHardware to your CAN receive thresholds.
+      # can-budget: checks/can/budget.toml
       # The calibration job uses project-file and the typecheck-version pin.
       # calibration-file: parameters.m1cfg
       # calibration-schema: checks/calibration.xsd

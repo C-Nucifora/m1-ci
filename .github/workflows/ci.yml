@@ -133,6 +133,21 @@ jobs:
           check eval "$M1_EVAL_VERSION"
           exit "$fail"
 
+      - name: Check the bundled CAN inventory against tools.env
+        run: |
+          python3 -I - <<'PY'
+          import tomllib
+          from pathlib import Path
+
+          pins = dict(line.split("=", 1) for line in Path("tools.env").read_text().splitlines()
+                      if line.startswith("M1_"))
+          deps = tomllib.loads(Path("examples/can-inventory/Cargo.toml").read_text())["dependencies"]
+          for tool in ("can", "project", "typecheck"):
+              expected = pins[f"M1_{tool.upper()}_VERSION"]
+              if deps[f"m1-{tool}"].get("tag") != expected:
+                  raise SystemExit(f"Refresh the CAN inventory's m1-{tool} pin to {expected}")
+          PY
+
   # The `m1-ci-ref` input default in check.yml is the tag at which a consuming
   # reusable-workflow run checks m1-ci out to resolve its composite actions. It
   # is a manual touchpoint that must be bumped to the new tag on every release
@@ -244,6 +259,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./hooks/m1-can-simulate examples/virtual-can-dbc/suite.toml
+      - name: Check firmware, CAN and scenario changes against approved results
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/regression.sh
       # m1-can is configured by the [dbc] section of the m1-tools.toml above the
       # working directory, not by arguments, so its hook is exercised from
       # INSIDE the dbc fixture (which carries the config, the .m1dbc source and
@@ -293,12 +312,27 @@ jobs:
       # inside tests/fixture-dbc.
       run-can-export-check: true
       can-suite: examples/virtual-can/suite.toml
+      regression-suite: examples/regression/suite.toml
+      can-budget: examples/can-inventory/budget.toml
       calibration-file: examples/calibration-check/parameters.m1cfg
       require-all-parameters: true
       # Dogfood THIS commit's composite actions, not the released default tag —
       # otherwise the self-test would validate the last release, not the PR.
       m1-ci-repo: ${{ github.repository }}
       m1-ci-ref: ${{ github.sha }}
+
+  self-test-can-budget:
+    name: Self-test (CAN receive budgets)
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/examples/can-inventory/target
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: examples/can-inventory
+      - name: Check target limits, bus warnings and incomplete inventories
+        run: ./tests/can-budget.sh
 
   # The complement: a deliberately broken fixture must make the gate fail. We run
   # the linter directly and assert a non-zero exit, so a regression that silently

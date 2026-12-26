@@ -13,8 +13,8 @@
 #         - id: m1-project-validate
 #         - id: m1-can-export-check
 #
-# Each hook downloads (once, cached) the pinned tool binary named in tools.env —
-# the same version CI installs — so there is nothing to install by hand.
+# Hooks use the same pinned tools as CI. The CAN budget hook builds the
+# bundled inventory with Cargo and a C compiler on first use.
 - id: m1-fmt
   name: m1-fmt (format check)
   description: Check MoTeC M1 script formatting (m1-fmt --check).
@@ -81,6 +81,21 @@
   language: script
   # A suite can depend on multiple projects, scenarios and input files.
   # Run even after deletions, when no matching staged filename remains.
+  always_run: true
+  pass_filenames: false
+- id: m1-regression
+  name: M1 simulation regression
+  description: Compare selected channels and optional CAN traffic to reviewed references. Pass the suite path in args.
+  entry: hooks/m1-regression
+  language: script
+  # A deleted reference or scenario must still trigger a check.
+  always_run: true
+  pass_filenames: false
+- id: m1-can-budget
+  name: CAN receive budgets
+  description: Check the project's target and bus budgets. Pass --project and --budget in args.
+  entry: hooks/m1-can-budget
+  language: script
   always_run: true
   pass_filenames: false
 - id: m1-project-normalize

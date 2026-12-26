@@ -42,10 +42,19 @@ instead of revealing failures one at a time:
 | Project validation | `m1-project validate` | an error-level structural finding in `Project.m1prj` (skips silently when no project file exists) |
 | DBC export check (opt-in, `run-can-export-check`) | `m1-can export --check` | a committed `.dbc` export has gone stale against its `.m1dbc` source (no-op when `m1-tools.toml` has no `[dbc]` section) |
 | [Virtual CAN](#virtual-can) (opt-in, `can-suite`) | `m1-eval` | a case cannot run, or the observed frames, timing or channel samples differ from the suite |
+| [Simulation regression](#simulation-regression) (opt-in, `regression-suite`) | `m1-eval` | a run differs from its reviewed reference or the check cannot reproduce the inputs |
+| [CAN receive budgets](#can-receive-budgets) (opt-in, `can-budget`) | Bundled CAN inventory | a source count exceeds its limit, the target has no budget or the checker cannot establish a required count |
 | [Calibration coverage](#calibration-coverage) (opt-in, `calibration-file`) | `m1-cfg-export` | the XML or optional schema check fails, or a required parameter is missing |
 
-Diagnostics land as **inline annotations** on the pull request, on their
-exact lines. If a `parameters.m1cfg` sits beside your `Project.m1prj`, the
+The virtual CAN, regression, CAN budget and calibration checks require a
+revision newer than `v0.37.1`. To try a development revision on GitHub,
+pin `uses` and `m1-ci-ref` to the same commit. For a fork, set `m1-ci-repo`
+to its owner and repository. Pin pre-commit's `rev` to that commit too.
+
+Script diagnostics appear on the affected pull request lines. The simulation
+and budget jobs write results to the job summary. GitHub can display
+workflow input paths, so keep sensitive names out of those paths.
+If a `parameters.m1cfg` sits beside your `Project.m1prj`, the
 type checker auto-discovers it, so the type check is parameter-type-aware
 with no extra configuration.
 
@@ -112,24 +121,74 @@ with:
   can-suite: checks/can/suite.toml
 ```
 
-Use a release that includes this job and hook. The `v0.37.1` release
-predates them. When testing a development revision on GitHub, use the same
-commit for the reusable workflow and `m1-ci-ref`. For a fork, also set
-`m1-ci-repo` to its owner and repository.
-
 The job writes a short result per case to the log and job summary. It
 doesn't upload trace files. Keep project data and scenarios in your own
 repository. Use `--details` only for local debugging since it prints values
 and evaluator diagnostics. See the [suite guide](examples/virtual-can/README.md)
 for the file format and exit codes.
 
-### Count receive sites
+## Simulation regression
 
-The standalone [CAN receive inventory](examples/can-inventory/README.md)
-counts raw receive-open sites, unresolved filters and DBC receive definitions.
-It prints counts by default. Use the report to review changes to a project.
-One call site can execute many times or never run, so only the target can
-confirm how many receive resources the ECU allocates.
+Record a known good revision locally, review its results and run future
+changes against the same inputs. The [example suite](examples/regression/suite.toml)
+checks a controller output at 100 Hz and the CAN repeater's samples and
+ordered frames. Run it from this checkout with Python 3.11 or newer and
+an authenticated GitHub CLI.
+
+```sh
+./hooks/m1-regression examples/regression/suite.toml
+```
+
+Point the job at a suite in your project. Paths inside the suite are
+relative to the suite file. Each case selects its own project.
+
+```yaml
+with:
+  regression-suite: checks/regression/suite.toml
+```
+
+Use `--record` locally with fresh reference filenames. Review the sample
+and frame changes before replacing an approved file. CI and pre-commit
+only compare. They report the first difference per case by index and
+continue through the suite. Numeric tolerances default to zero. Times and
+CAN frames must match exactly.
+
+References contain channel names, samples and any selected CAN traffic.
+Keep them with the project you tested. The job uploads no traces. Use
+`--details` in a private terminal for values and evaluator diagnostics.
+The [regression guide](examples/regression/README.md) covers tolerances,
+input changes and how to review an update.
+
+## CAN receive budgets
+
+Use `project-file` to select a project and `can-budget` to set limits for
+its `TargetHardware`. The job checks the full project directory even when
+`changed-files-only` is on. Omit `can-budget` to skip the job and its build.
+
+```yaml
+with:
+  project-file: Project.m1prj
+  can-budget: checks/can/budget.toml
+```
+
+The [example budget](examples/can-inventory/budget.toml) matches the
+synthetic repeater. Try it with Rust 1.88 or newer, Cargo and a C compiler.
+
+```sh
+./hooks/m1-can-budget --project examples/virtual-can/Project.m1prj \
+  --budget examples/can-inventory/budget.toml
+```
+
+Set a maximum and an optional warning threshold per target or bus for raw
+receive opens, buffered sites, unresolved filters and DBC RX definitions.
+Warnings annotate the run. To block on warnings, set `fail-on-warning: true`
+in CI and add `--fail-on-warning` to the hook.
+
+There are no built-in ECU limits. A site may run many times or never run.
+Measure actual allocation on the target. The [inventory guide](examples/can-inventory/README.md)
+explains how to count first, set a budget and handle unknown buses. The
+default report shows counts and thresholds. Use `--details` locally for
+target names, bus numbers and source locations.
 
 ## Calibration coverage
 
@@ -149,20 +208,19 @@ with:
 The optional XSD must be a trusted local file. The job reports counts and
 keeps the schema and calibration on the runner. GitHub can display the input
 paths. See the [calibration example](examples/calibration-check/README.md)
-for the local command and known limits. Use a revision that includes the
-job and hook, as described under [Virtual CAN](#virtual-can).
+for the local command and known limits.
 
 ## One pin, one toolchain
 
-The tool versions are pinned by each m1-ci release
-([`tools.env`](tools.env)), so `m1-ci@vX.Y.Z` installs a **frozen,
-reproducible toolchain** — a new (possibly stricter) tool release can't
-change your CI result until you bump the tag deliberately. Set
-`tools-version: latest` to track the newest tools instead.
+Each m1-ci release pins the tool versions in [`tools.env`](tools.env).
+Keep the workflow and [pre-commit](https://pre-commit.com) hooks on the
+same tag to use the same versions locally and in CI.
 
-The same gates run locally as [pre-commit](https://pre-commit.com) hooks,
-reading the same `tools.env`, so a commit is checked with the exact tools and
-versions CI uses:
+Setting `tools-version: latest` in CI overrides the pins for downloaded
+tools. The CAN budget job and hook always build the bundled inventory from
+its [Cargo lockfile](examples/can-inventory/Cargo.lock).
+
+Add the hooks you need to `.pre-commit-config.yaml`.
 
 ```yaml
 repos:
@@ -177,6 +235,10 @@ repos:
       # Enable the optional checks that apply to your project.
       # - id: m1-can-simulate
       #   args: [checks/can/suite.toml]
+      # - id: m1-regression
+      #   args: [checks/regression/suite.toml]
+      # - id: m1-can-budget
+      #   args: [--project, Project.m1prj, --budget, checks/can/budget.toml]
       # - id: m1-calibration-check
       #   args: [Project.m1prj, parameters.m1cfg]
 ```
@@ -189,6 +251,8 @@ repos:
 | `m1-project-validate` | `m1-project validate --project` | `Project.m1prj` |
 | `m1-can-export-check` | `m1-can export --check` | `*.m1dbc`, `*.dbc`, `m1-tools.toml` |
 | `m1-can-simulate` | Runs the suite in `args` with `m1-eval` | Every commit when enabled, including deletions |
+| `m1-regression` | Compares the suite in `args` with reviewed samples and optional CAN traffic | Every commit when enabled, including deletions |
+| `m1-can-budget` | Checks the project and budget in `args` | Every commit when enabled, including deletions |
 | `m1-calibration-check` | Checks the project and calibration in `args` | Every commit when enabled, including deletions |
 
 `m1-can-export-check` catches a `.m1dbc` edited without regenerating its

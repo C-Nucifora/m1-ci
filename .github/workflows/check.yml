@@ -72,7 +72,7 @@ on:
         type: string
         default: "v0.2.6"
       eval-version:
-        description: "m1-eval release for virtual CAN suites."
+        description: "m1-eval release for virtual CAN and regression suites."
         type: string
         default: "v0.6.2"
       tools-version:
@@ -135,6 +135,20 @@ on:
           Optional TOML suite in the caller's checkout. Each case specifies its
           own project and scenario. Run m1-eval offline and check all consumed
           and transmitted frames in order, plus any declared channel samples.
+        type: string
+        default: ""
+      regression-suite:
+        description: >
+          Optional TOML suite in the caller's checkout. Run the current M1
+          scripts and compare selected channels and optional CAN traffic
+          with reviewed references. CI never records or updates references.
+        type: string
+        default: ""
+      can-budget:
+        description: >
+          Optional TOML file with CAN receive budgets by TargetHardware.
+          Requires project-file. Counts source sites and DBC definitions.
+          Use fail-on-warning to gate on warning thresholds too.
         type: string
         default: ""
       calibration-file:
@@ -706,6 +720,101 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-can.py" -- "$CAN_SUITE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  regression:
+    name: Simulation regression (m1-eval)
+    if: inputs.regression-suite != ''
+    runs-on: ubuntu-latest
+    steps:
+      # Keep m1-ci's fixtures outside the evaluator's project search.
+      - name: Check out the project
+        uses: actions/checkout@v7
+        with:
+          path: project
+          persist-credentials: false
+
+      - name: Check out m1-ci
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.m1-ci-repo }}
+          ref: ${{ inputs.m1-ci-ref }}
+          path: .m1-ci
+          persist-credentials: false
+
+      - name: Install m1-eval
+        uses: ./.m1-ci/.github/actions/install-m1-tool
+        with:
+          tool: m1-eval
+          version: ${{ inputs.eval-version }}
+          tools-version: ${{ inputs.tools-version }}
+          github-token: ${{ github.token }}
+
+      - name: Compare the current revision with reviewed references
+        shell: bash
+        working-directory: project
+        env:
+          REGRESSION_SUITE: ${{ inputs.regression-suite }}
+        run: |
+          set -euo pipefail
+          python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-regression.py" \
+            -- "$REGRESSION_SUITE" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            | awk '/^Invalid regression suite|^- Regression case [0-9]+ (failed|could not)/ {
+                     sub(/^- /, ""); print "::error::" $0; next
+                   } 1'
+
+  can-budget:
+    name: CAN receive budgets
+    if: inputs.can-budget != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the project that selects the hardware target
+        if: inputs.project-file == ''
+        run: |
+          echo "::error::Set project-file when using can-budget."
+          exit 2
+
+      # Inventory walks the entire project tree. Keep the tool and build
+      # outputs outside it so their fixtures never count against the budget.
+      - name: Check out the project
+        uses: actions/checkout@v7
+        with:
+          path: project
+          persist-credentials: false
+
+      - name: Check out m1-ci
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.m1-ci-repo }}
+          ref: ${{ inputs.m1-ci-ref }}
+          path: .m1-ci
+          persist-credentials: false
+
+      - name: Cache inventory dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: .m1-ci/examples/can-inventory
+
+      - name: Check CAN receive budgets
+        shell: bash
+        working-directory: project
+        env:
+          PROJECT_FILE: ${{ inputs.project-file }}
+          CAN_BUDGET: ${{ inputs.can-budget }}
+          FAIL_ON_WARNING: ${{ inputs.fail-on-warning }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/.m1-ci/examples/can-inventory/target
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$FAIL_ON_WARNING" = true ]; then flags+=(--fail-on-warning); fi
+          # The hook emits only fixed metric names, scope indices and counts.
+          # Keep its columns aligned and surface threshold crossings on the PR.
+          echo '~~~text' >> "$GITHUB_STEP_SUMMARY"
+          trap 'echo "~~~" >> "$GITHUB_STEP_SUMMARY"' EXIT
+          "$GITHUB_WORKSPACE/.m1-ci/hooks/m1-can-budget" \
+            --project="$PROJECT_FILE" --budget="$CAN_BUDGET" "${flags[@]}" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            | awk '/^WARN / {print "::warning::" $0; next} /^(FAIL|ERROR) / {print "::error::" $0; next} 1'
 
   calibration:
     name: Calibration coverage (m1-cfg-export)
