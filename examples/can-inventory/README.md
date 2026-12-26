@@ -9,6 +9,9 @@ cargo run --quiet --locked -- --project ../virtual-can/Project.m1prj
 cargo run --quiet --locked -- --project ../virtual-can/Project.m1prj --budget budget.toml
 ```
 
+The same binary can [check a reviewed CAN interface](../can-interface/)
+with `--interface`. Run that check separately from `--budget`.
+
 The budget counts source locations and DBC definitions. One call site can
 run repeatedly or never run. Two sites can share a filter. A DBC definition
 can go unused. Only the ECU can confirm how many resources it allocates.
@@ -83,7 +86,8 @@ bus-specific checks because a local variable can shadow a constant.
 
 ## Scan coverage and exit codes
 
-Both modes include unused scripts and DBC files under the project directory.
+The inventory and budget count all scripts and DBC files under the project
+directory, including unused files.
 The ordinary inventory uses `m1-workspace` discovery, which skips symlinks
 and unreadable directories and stops at 64 levels. With `--budget`, the
 checker skips Git metadata and walks the rest of the directory tree.
@@ -102,5 +106,5 @@ either mode.
 | 1 | A maximum was exceeded, or a warning occurred with `--fail-on-warning`. |
 | 2 | Invalid arguments, project or budget, or an incomplete count. |
 
-Without `--budget`, a successful inventory exits 0 and a scan error exits 1.
-The [CI job and pre-commit hook](../../README.md) require a budget.
+The standalone inventory exits 0 on success and 1 on a scan error.
+The [budget job and pre-commit hook](../../README.md) require a budget.

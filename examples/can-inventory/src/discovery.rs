@@ -8,7 +8,7 @@ use roxmltree::Document;
 use crate::Result;
 
 pub struct Header {
-    pub hardware: String,
+    pub hardware: Option<String>,
     scripts: Vec<PathBuf>,
 }
 
@@ -55,16 +55,13 @@ pub fn header(xml: &str) -> Result<Header> {
     let hardware = project
         .attribute("TargetHardware")
         .filter(|s| !s.is_empty() && s.trim() == *s)
-        .ok_or("missing or invalid Project TargetHardware")?;
-    Ok(Header {
-        hardware: hardware.to_owned(),
-        scripts,
-    })
+        .map(str::to_owned);
+    Ok(Header { hardware, scripts })
 }
 
 // The ordinary workspace walk silently skips unreadable or deep directories.
-// A budget needs every file, including unreferenced sources.
-pub fn sources(root: &Path, xml: &str, header: &Header) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+// Both checks need every file, including unreferenced sources.
+pub fn paths(root: &Path, header: &Header) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
     let mut dirs = vec![root.to_owned()];
     let mut scripts = Vec::new();
     let mut dbcs = Vec::new();
@@ -113,6 +110,11 @@ pub fn sources(root: &Path, xml: &str, header: &Header) -> Result<(Vec<PathBuf>,
             return Err(format!("missing project script {filename:?}").into());
         }
     }
+    Ok((scripts, dbcs))
+}
+
+pub fn sources(root: &Path, xml: &str, header: &Header) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+    let (scripts, dbcs) = paths(root, header)?;
     let mut modules = HashSet::new();
     for path in &dbcs {
         let dbc = m1_workspace::read_motec_xml(path)?;

@@ -156,3 +156,19 @@ ensure_tool() {
   cp "$CACHE_DIR/cargo-${tool}-${version}/bin/${tool}${ext}" "$dest" || return $?
   printf '%s\n' "$dest"
 }
+
+# Build in the bundled crate so Cargo never reads the project's own config.
+run_can_inventory() {
+  local target
+  target="${CARGO_TARGET_DIR:-$CACHE_DIR/can-inventory}"
+  mkdir -p "$target"
+  target="$(cd "$target" && pwd)"
+  if ! (
+    cd "$REPO_DIR/examples/can-inventory" || exit 2
+    cargo build --quiet --locked --release --target-dir "$target"
+  ); then
+    echo "Could not build the CAN inventory. Check Cargo, Rust and the C compiler." >&2
+    exit 2
+  fi
+  exec "$target/release/can-inventory" "$@"
+}

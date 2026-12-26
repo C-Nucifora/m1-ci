@@ -1,5 +1,6 @@
 mod budget;
 mod discovery;
+mod interface;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -26,7 +27,7 @@ fn failure<E: Into<Box<dyn Error>>>(summary: &'static str) -> impl FnOnce(E) -> 
     }
 }
 
-/// Count CAN receive-open call sites and DBC RX definitions in source.
+/// Count CAN receive sites or check a reviewed DBC interface.
 #[derive(Parser)]
 #[command(bin_name = "can-inventory")]
 struct Args {
@@ -36,8 +37,14 @@ struct Args {
     /// Check source counts against a TOML budget for Project TargetHardware
     #[arg(long, value_name = "PATH")]
     budget: Option<PathBuf>,
+    /// Compare the project's DBC frames and signals with a reviewed TOML manifest
+    #[arg(long, value_name = "PATH", conflicts_with = "budget")]
+    interface: Option<PathBuf>,
+    /// Create a new interface manifest locally for review. Never overwrite a file
+    #[arg(long, requires = "interface", conflicts_with = "budget")]
+    record: bool,
     /// Treat reaching a warning threshold as a failed check
-    #[arg(long, requires = "budget")]
+    #[arg(long, requires = "budget", conflicts_with = "interface")]
     fail_on_warning: bool,
     /// Print local paths, source expressions and DBC message identities
     #[arg(long)]
@@ -193,10 +200,25 @@ fn report_dbcs(messages: &[m1_can::CanMessageDto], args: &Args, inventory: &mut 
 }
 
 fn read_project(args: &Args) -> Result<String> {
-    if args.budget.is_some() && !args.project.symlink_metadata()?.is_file() {
+    if (args.budget.is_some() || args.interface.is_some())
+        && !args.project.symlink_metadata()?.is_file()
+    {
         return Err("expected a regular project file".into());
     }
     Ok(m1_workspace::read_motec_xml(&args.project)?)
+}
+
+fn parse_scripts(root: &Path, files: &[PathBuf]) -> Result<Vec<ParsedScript>> {
+    let mut scripts = Vec::new();
+    for path in files {
+        let name = path.strip_prefix(root)?.to_string_lossy().into_owned();
+        let source = m1_workspace::read_text(path).map_err(|e| format!("{name:?}: {e}"))?;
+        scripts.push(ParsedScript {
+            name,
+            cst: m1_core::parse(&source),
+        });
+    }
+    Ok(scripts)
 }
 
 fn scan(
@@ -213,15 +235,7 @@ fn scan(
             .augment_dbc(path, &name)
             .map_err(|e| format!("{name:?}: {e}"))?;
     }
-    let mut scripts = Vec::new();
-    for path in files {
-        let name = path.strip_prefix(root)?.to_string_lossy().into_owned();
-        let source = m1_workspace::read_text(path).map_err(|e| format!("{name:?}: {e}"))?;
-        scripts.push(ParsedScript {
-            name,
-            cst: m1_core::parse(&source),
-        });
-    }
+    let scripts = parse_scripts(root, files)?;
 
     // Zero requests every message. Both passes use the same parsed scripts.
     let can = m1_can::inspect_loaded(&project, &scripts, None, 0);
@@ -244,10 +258,17 @@ fn inventory(args: &Args) -> std::result::Result<ExitCode, Failure> {
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let xml = read_project(args).map_err(failure("cannot read project file"))?;
+    if let Some(path) = &args.interface {
+        return interface::run(args, root, &xml, path);
+    }
     let (budget, files, dbcs) = if let Some(path) = &args.budget {
         let header =
             discovery::header(&xml).map_err(failure("check project XML and TargetHardware"))?;
-        let hardware = &header.hardware;
+        let hardware = header.hardware.as_deref().ok_or_else(|| {
+            failure("check project XML and TargetHardware")(
+                "missing or invalid Project TargetHardware",
+            )
+        })?;
         let budget = Budget::load(path, hardware)
             .map_err(failure("cannot read or validate budget TOML"))?
             .ok_or_else(|| Failure {
@@ -287,9 +308,10 @@ fn main() -> ExitCode {
     match inventory(&args) {
         Ok(code) => code,
         Err(error) => {
+            let check = args.budget.is_some() || args.interface.is_some();
             if args.details {
                 eprintln!("Inventory failed: {} ({})", error.summary, error.detail);
-            } else if args.budget.is_some() {
+            } else if check {
                 println!("ERROR {}. Run locally with --details.", error.summary);
             } else {
                 eprintln!(
@@ -297,7 +319,7 @@ fn main() -> ExitCode {
                     error.summary
                 );
             }
-            if args.budget.is_some() {
+            if check {
                 ExitCode::from(2)
             } else {
                 ExitCode::FAILURE

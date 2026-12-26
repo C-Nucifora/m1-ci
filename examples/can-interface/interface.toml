@@ -1,0 +1,33 @@
+version = 1
+
+[frames."Bench.Reading"]
+bus = 0
+format = "standard"
+frame_id = 1105
+dlc = 1
+direction = "RX"
+
+[frames."Bench.Reading".signals.Temperature]
+start_bit = 0
+width = 8
+endian = "little"
+raw_type = "u8"
+signed = false
+scale = 0.5
+offset = -40.0
+
+[frames."Bench.Report"]
+bus = 0
+format = "standard"
+frame_id = 1106
+dlc = 2
+direction = "TX"
+
+[frames."Bench.Report".signals.Deviation]
+start_bit = 0
+width = 16
+endian = "little"
+raw_type = "s16"
+signed = true
+scale = 0.25
+offset = 0.0

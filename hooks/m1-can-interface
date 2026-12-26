@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+
+# Missing arguments must never fall back to a report without a check.
+for arg in "$@"; do
+  case "$arg" in
+    --interface|--interface=*|-h|--help) run_can_inventory "$@" ;;
+  esac
+done
+echo "Usage: m1-can-interface --project Project.m1prj --interface interface.toml [--record]" >&2
+exit 2
