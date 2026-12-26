@@ -293,6 +293,8 @@ jobs:
       # inside tests/fixture-dbc.
       run-can-export-check: true
       can-suite: examples/virtual-can/suite.toml
+      calibration-file: examples/calibration-check/parameters.m1cfg
+      require-all-parameters: true
       # Dogfood THIS commit's composite actions, not the released default tag —
       # otherwise the self-test would validate the last release, not the PR.
       m1-ci-repo: ${{ github.repository }}

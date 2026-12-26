@@ -42,6 +42,7 @@ instead of revealing failures one at a time:
 | Project validation | `m1-project validate` | an error-level structural finding in `Project.m1prj` (skips silently when no project file exists) |
 | DBC export check (opt-in, `run-can-export-check`) | `m1-can export --check` | a committed `.dbc` export has gone stale against its `.m1dbc` source (no-op when `m1-tools.toml` has no `[dbc]` section) |
 | [Virtual CAN](#virtual-can) (opt-in, `can-suite`) | `m1-eval` | a case cannot run, or the observed frames, timing or channel samples differ from the suite |
+| [Calibration coverage](#calibration-coverage) (opt-in, `calibration-file`) | `m1-cfg-export` | the XML or optional schema check fails, or a required parameter is missing |
 
 Diagnostics land as **inline annotations** on the pull request, on their
 exact lines. If a `parameters.m1cfg` sits beside your `Project.m1prj`, the
@@ -130,6 +131,27 @@ It prints counts by default. Use the report to review changes to a project.
 One call site can execute many times or never run, so only the target can
 confirm how many receive resources the ECU allocates.
 
+## Calibration coverage
+
+Supply both paths to check a calibration against a specific project. This
+job uses the exporter from the pinned `m1-typecheck` release. It reports
+how many project parameters the calibration omits. Partial calibrations
+pass unless you set `require-all-parameters: true`.
+
+```yaml
+with:
+  project-file: Project.m1prj
+  calibration-file: parameters.m1cfg
+  # calibration-schema: checks/calibration.xsd
+  # require-all-parameters: true
+```
+
+The optional XSD must be a trusted local file. The job reports counts and
+keeps the schema and calibration on the runner. GitHub can display the input
+paths. See the [calibration example](examples/calibration-check/README.md)
+for the local command and known limits. Use a revision that includes the
+job and hook, as described under [Virtual CAN](#virtual-can).
+
 ## One pin, one toolchain
 
 The tool versions are pinned by each m1-ci release
@@ -152,9 +174,11 @@ repos:
       - id: m1-typecheck
       - id: m1-project-validate
       - id: m1-can-export-check
-      # Optional, when your project has a virtual CAN suite
+      # Enable the optional checks that apply to your project.
       # - id: m1-can-simulate
       #   args: [checks/can/suite.toml]
+      # - id: m1-calibration-check
+      #   args: [Project.m1prj, parameters.m1cfg]
 ```
 
 | Hook | Runs | Triggers on |
@@ -165,6 +189,7 @@ repos:
 | `m1-project-validate` | `m1-project validate --project` | `Project.m1prj` |
 | `m1-can-export-check` | `m1-can export --check` | `*.m1dbc`, `*.dbc`, `m1-tools.toml` |
 | `m1-can-simulate` | Runs the suite in `args` with `m1-eval` | Every commit when enabled, including deletions |
+| `m1-calibration-check` | Checks the project and calibration in `args` | Every commit when enabled, including deletions |
 
 `m1-can-export-check` catches a `.m1dbc` edited without regenerating its
 committed Vector `.dbc` export. It passes no filenames: the run is whole-config,

@@ -39,6 +39,14 @@
   entry: hooks/m1-project-validate
   language: script
   files: (^|/)Project\.m1prj$
+- id: m1-calibration-check
+  name: M1 calibration XML and parameter coverage
+  description: Pass the project and calibration paths in args. A local XSD is optional.
+  entry: hooks/m1-calibration-check
+  language: script
+  # A deletion or an included schema can change the result.
+  always_run: true
+  pass_filenames: false
 - id: m1-can-export-check
   name: m1-can export --check
   description: Check the committed Vector .dbc exports are in sync with their .m1dbc sources (m1-can export --check).

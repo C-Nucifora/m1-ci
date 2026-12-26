@@ -137,6 +137,20 @@ on:
           and transmitted frames in order, plus any declared channel samples.
         type: string
         default: ""
+      calibration-file:
+        description: >
+          Optional .m1cfg to validate and compare with the explicit project-file.
+          Report the number of missing project parameters without listing names.
+        type: string
+        default: ""
+      calibration-schema:
+        description: "Optional trusted local XSD for calibration-file."
+        type: string
+        default: ""
+      require-all-parameters:
+        description: "Fail if the specified calibration omits a project parameter."
+        type: boolean
+        default: false
       sarif-upload:
         description: >
           Additionally emit m1-lint and m1-typecheck findings as SARIF (one
@@ -692,3 +706,61 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-can.py" -- "$CAN_SUITE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  calibration:
+    name: Calibration coverage (m1-cfg-export)
+    if: inputs.calibration-file != '' || inputs.calibration-schema != '' || inputs.require-all-parameters
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require an explicit project and calibration pair
+        if: inputs.project-file == '' || inputs.calibration-file == ''
+        run: |
+          echo "::error::Set both project-file and calibration-file for calibration checks."
+          exit 2
+
+      - name: Check out the project
+        uses: actions/checkout@v7
+        with:
+          path: project
+          persist-credentials: false
+
+      - name: Check out m1-ci
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.m1-ci-repo }}
+          ref: ${{ inputs.m1-ci-ref }}
+          path: .m1-ci
+          persist-credentials: false
+
+      - name: Install the exporter from the type checker release
+        uses: ./.m1-ci/.github/actions/install-m1-tool
+        with:
+          tool: m1-cfg-export
+          package: m1-typecheck
+          version: ${{ inputs.typecheck-version }}
+          tools-version: ${{ inputs.tools-version }}
+          github-token: ${{ github.token }}
+
+      - name: Install xmllint for local schema validation
+        if: inputs.calibration-schema != ''
+        run: |
+          if ! command -v xmllint >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y libxml2-utils
+          fi
+
+      - name: Check XML and count missing parameters
+        shell: bash
+        working-directory: project
+        env:
+          PROJECT_FILE: ${{ inputs.project-file }}
+          CALIBRATION_FILE: ${{ inputs.calibration-file }}
+          SCHEMA: ${{ inputs.calibration-schema }}
+          REQUIRE_ALL: ${{ inputs.require-all-parameters }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ -n "$SCHEMA" ]; then flags+=("--schema=$SCHEMA"); fi
+          if [ "$REQUIRE_ALL" = true ]; then flags+=(--require-all); fi
+          python3 -I "$GITHUB_WORKSPACE/.m1-ci/scripts/check-calibration.py" \
+            "${flags[@]}" -- "$PROJECT_FILE" "$CALIBRATION_FILE" 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"

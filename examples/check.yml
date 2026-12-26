@@ -32,8 +32,12 @@ jobs:
       # project-version: v0.16.0
       # can-version: v0.2.6
       # eval-version: v0.6.2
-      # Virtual CAN needs a release that includes the simulator job.
+      # Virtual CAN and calibration need a release that includes these jobs.
       # can-suite: checks/can/suite.toml
+      # The calibration job uses project-file and the typecheck-version pin.
+      # calibration-file: parameters.m1cfg
+      # calibration-schema: checks/calibration.xsd
+      # require-all-parameters: false
       # tools-version: latest   # master override: track newest of every tool
       # m1-ci-ref / m1-ci-repo: only needed if you fork m1-ci or pin the
       #   workflow at a different tag than its composite-action default.

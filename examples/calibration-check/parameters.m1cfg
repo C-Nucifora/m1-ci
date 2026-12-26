@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!-- Synthetic input for the public demo project in tests/fixture. -->
+<Configuration>
+ <Group Name="">
+  <Parameter Name="Demo.Gain.Value">
+   <Cell Type="f32"><![CDATA[0.5]]></Cell>
+  </Parameter>
+ </Group>
+</Configuration>

@@ -11,8 +11,12 @@ description: >
 
 inputs:
   tool:
-    description: "Tool/crate name, e.g. m1-fmt, m1-typecheck, m1-can."
+    description: "Binary name, e.g. m1-fmt, m1-typecheck, m1-cfg-export."
     required: true
+  package:
+    description: "Cargo package and default repository name if different from the binary."
+    required: false
+    default: ""
   version:
     description: "Release tag to install (e.g. 'v0.6.0'), or 'latest'."
     required: true
@@ -42,6 +46,7 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         TOOL: ${{ inputs.tool }}
+        PACKAGE: ${{ inputs.package }}
         TOOL_VERSION: ${{ inputs.version }}
         TOOLS_VERSION: ${{ inputs.tools-version }}
         TOOL_REPO: ${{ inputs.repo }}
@@ -50,7 +55,7 @@ runs:
         version="$TOOL_VERSION"
         # Master override wins over the per-tool pin when set.
         [ -n "$TOOLS_VERSION" ] && version="$TOOLS_VERSION"
-        repo="${TOOL_REPO:-C-Nucifora/$TOOL}"
+        repo="${TOOL_REPO:-C-Nucifora/${PACKAGE:-$TOOL}}"
         if [ "$version" = latest ]; then
           # Resolve to the concrete tag; if the API call fails, fall back to
           # the mutable 'latest' (which then bypasses the cache).
@@ -167,15 +172,20 @@ runs:
       shell: bash
       env:
         TOOL: ${{ inputs.tool }}
+        PACKAGE: ${{ inputs.package }}
         BUILD_VERSION: ${{ steps.prebuilt.outputs.version }}
         BUILD_REPO: ${{ steps.prebuilt.outputs.repo }}
       run: |
         set -euo pipefail
         # --locked (#23): build exactly the dependency set the tag's Cargo.lock
         # pins, instead of whatever resolves freshest at run time.
+        targets=("$TOOL")
+        if [ -n "$PACKAGE" ]; then
+          targets=(--bin "$TOOL" "$PACKAGE")
+        fi
         if [ "$BUILD_VERSION" = latest ]; then
-          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --root "$HOME/.local" "$TOOL"
+          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --root "$HOME/.local" "${targets[@]}"
         else
-          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --tag "$BUILD_VERSION" --root "$HOME/.local" "$TOOL"
+          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --tag "$BUILD_VERSION" --root "$HOME/.local" "${targets[@]}"
         fi
         "$HOME/.local/bin/$TOOL" --help >/dev/null 2>&1 || true

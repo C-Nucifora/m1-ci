@@ -68,11 +68,12 @@ asset_suffix() {
   esac
 }
 
-# Ensure the pinned `<tool>` binary is cached; print its path on stdout.
+# A release can ship several binaries. The optional second argument identifies
+# the package whose pin, release assets and source tag supply this binary.
 ensure_tool() {
-  local tool="$1" version suffix asset url dest owner
-  owner="$(tool_owner "$tool")"
-  version="$(tool_version "$(printf '%s' "${tool#m1-}" | tr '[:lower:]' '[:upper:]')")"
+  local tool="$1" package="${2:-$1}" version suffix asset url dest owner
+  owner="$(tool_owner "$package")"
+  version="$(tool_version "$(printf '%s' "${package#m1-}" | tr '[:lower:]' '[:upper:]')")" || return $?
   suffix="$(asset_suffix)"
 
   local ext=""
@@ -91,7 +92,7 @@ ensure_tool() {
     echo "m1-ci hook: cached $tool cannot start on this host. Building $version from source." >&2
   elif [ -n "$suffix" ]; then
     asset="${tool}-${suffix}"
-    url="https://github.com/${owner}/${tool}/releases/download/${version}/${asset}"
+    url="https://github.com/${owner}/${package}/releases/download/${version}/${asset}"
     echo "m1-ci hook: fetching ${tool} ${version} ($suffix)…" >&2
     trap 'rm -f "$dest.tmp"' INT TERM
     if curl -fsSL -o "$dest.tmp" "$url"; then
@@ -103,7 +104,7 @@ ensure_tool() {
         # Classify failures (#48): a missing attestation (release predates the
         # pipeline) warns and proceeds; a REAL verification failure from an
         # authenticated gh (tampered asset, wrong repo) refuses the binary.
-        if _att_out=$(gh attestation verify "$dest.tmp" --repo "${owner}/${tool}" 2>&1); then
+        if _att_out=$(gh attestation verify "$dest.tmp" --repo "${owner}/${package}" 2>&1); then
           echo "m1-ci hook: verified build provenance for ${tool} ${version}." >&2
         elif grep -qiE 'no attestations found|HTTP 404|Not Found' <<<"$_att_out"; then
           echo "m1-ci hook: warning: no build provenance for ${tool} ${version} (predates attestation); proceeding." >&2
@@ -146,8 +147,12 @@ ensure_tool() {
     echo "m1-ci hook: cannot install ${tool}: no prebuilt binary and cargo is not available." >&2
     exit 1
   fi
-  cargo install --locked --git "https://github.com/${owner}/${tool}.git" --tag "$version" \
-    --root "$CACHE_DIR/cargo-${tool}-${version}" "$tool" >&2 || return $?
+  local targets=("$package")
+  if [ "$package" != "$tool" ]; then
+    targets=(--bin "$tool" "$package")
+  fi
+  cargo install --locked --git "https://github.com/${owner}/${package}.git" --tag "$version" \
+    --root "$CACHE_DIR/cargo-${tool}-${version}" "${targets[@]}" >&2 || return $?
   cp "$CACHE_DIR/cargo-${tool}-${version}/bin/${tool}${ext}" "$dest" || return $?
   printf '%s\n' "$dest"
 }
