@@ -1,0 +1,79 @@
+[[case]]
+name = "Healthy sensor"
+project = "Project.m1prj"
+scenario = "sensor.toml"
+
+[[case.assertion]]
+expect = "Root.Sensor.Received == true"
+
+[[case.assertion]]
+when = "Root.Sensor.Fresh == 2"
+trigger = "level"
+expect = "Root.Sensor.Valid == true"
+
+[[case.cadence]]
+bus = 0
+id = 0x331
+period_ms = 10
+
+[[case]]
+name = "Lost frames and recovery"
+project = "Project.m1prj"
+scenario = "sensor.toml"
+
+[[case.fault]]
+kind = "can_drop"
+bus = 0
+id = 0x231
+start_ms = 30
+end_ms = 60
+
+[[case.assertion]]
+name = "Do not reject one or two missed frames"
+when = "Root.Sensor.Missed == 1"
+expect = "Root.Sensor.Valid == true"
+hold_ms = 10
+
+[[case.assertion]]
+name = "Reject stale data on the third miss"
+when = "Root.Sensor.Received == false"
+expect = "Root.Sensor.Valid == false"
+within_ms = 20
+hold_ms = 10
+
+[[case.assertion]]
+name = "Stay invalid after the first good sample"
+when = "Root.Sensor.Fresh == 1"
+expect = "Root.Sensor.Valid == false"
+
+[[case.assertion]]
+name = "Recover after the second good sample"
+when = "Root.Sensor.Missed == 3"
+expect = "Root.Sensor.Valid == true"
+within_ms = 20
+hold_ms = 10
+
+[[case.cadence]]
+bus = 0
+id = 0x331
+period_ms = 10
+
+[[case]]
+name = "Frozen request"
+project = "../regression/Project.m1prj"
+scenario = "../regression/scenario.toml"
+
+[[case.fault]]
+kind = "input_freeze"
+channel = "Root.Controller.Request"
+start_ms = 10
+end_ms = 30
+
+[[case.assertion]]
+when = "Root.Controller.Request == 25"
+expect = "Root.Controller.Output == 12.5"
+hold_ms = 20
+
+[[case.assertion]]
+when = "Root.Controller.Request == 8"
+expect = "Root.Controller.Output == 4"

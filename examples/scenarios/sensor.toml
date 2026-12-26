@@ -1,0 +1,63 @@
+mode = "whole-project"
+duration_s = 0.1
+base_rate_hz = 100.0
+
+[[can.rx]]
+time_s = 0.00
+bus = 0
+id = 0x231
+bytes = [20]
+
+[[can.rx]]
+time_s = 0.01
+bus = 0
+id = 0x231
+bytes = [21]
+
+[[can.rx]]
+time_s = 0.02
+bus = 0
+id = 0x231
+bytes = [22]
+
+[[can.rx]]
+time_s = 0.03
+bus = 0
+id = 0x231
+bytes = [23]
+
+[[can.rx]]
+time_s = 0.04
+bus = 0
+id = 0x231
+bytes = [24]
+
+[[can.rx]]
+time_s = 0.05
+bus = 0
+id = 0x231
+bytes = [25]
+
+[[can.rx]]
+time_s = 0.06
+bus = 0
+id = 0x231
+bytes = [26]
+
+[[can.rx]]
+time_s = 0.07
+bus = 0
+id = 0x231
+bytes = [27]
+
+[[can.rx]]
+time_s = 0.08
+bus = 0
+id = 0x231
+bytes = [28]
+
+[[can.rx]]
+time_s = 0.09
+bus = 0
+id = 0x231
+bytes = [29]

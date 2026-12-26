@@ -1,0 +1,42 @@
+// Require two good samples at startup and after three missed samples.
+static local <Unsigned Integer> misses = 0;
+static local <Unsigned Integer> consecutive = 0;
+static local <Boolean> healthy = false;
+
+CanComms.Init(0, 500);
+local <Unsigned Integer> rx = CanComms.RxOpenStandard(0, 0x231, 0, true);
+local <Boolean> arrived = CanComms.RxMessage(rx);
+Received = arrived and CanComms.GetLength(rx) eq 1;
+if (Received)
+{
+	misses = 0;
+	if (consecutive < 2)
+	{
+		consecutive += 1;
+	}
+	if (consecutive eq 2)
+	{
+		healthy = true;
+	}
+}
+else
+{
+	consecutive = 0;
+	if (misses < 3)
+	{
+		misses += 1;
+	}
+	if (misses eq 3)
+	{
+		healthy = false;
+	}
+}
+Missed = misses;
+Fresh = consecutive;
+Valid = healthy;
+
+// Send status on every tick, even while the sensor is offline.
+local <Unsigned Integer> tx = CanComms.TxOpen(true);
+CanComms.TxInitialise(tx, 1);
+CanComms.SetBit(tx, 0, Valid);
+CanComms.TxStandard(tx, 0, 0x331);
