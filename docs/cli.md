@@ -112,6 +112,28 @@ conformance. No suite command accepts an evaluator override.
 Suite runners exit 0 for a pass, 1 for a mismatch and 2 for invalid inputs
 or a case that could not run.
 
+### Replay a failure
+
+Add `--failure-file` to a scenario, regression or CAN test to save the
+first mismatch. Use a new filename in a private, ignored directory.
+
+```sh
+mkdir -p .local
+m1 test scenario checks/suite.toml --workspace . --failure-file .local/m1-failure.json
+```
+
+The workspace defaults to the current directory. The suite, project,
+scenario, optional calibration and report must be inside it. The report
+contains relative paths, the one-based case index, a zero-based tick and
+the mismatched values when available. Open it from the same workspace in
+an editor with M1 replay support. For a fault case, keep the companion
+`m1-failure.scenario.json` with it. That file contains the exact modified
+inputs the evaluator ran. Replays use the current project and scripts.
+
+Nothing is written on a pass. The runner refuses to replace existing
+files. Neither the hooks nor the reusable workflow upload replays.
+Treat both files as private firmware data.
+
 ## Verify a release
 
 Use `m1 release build releases/candidate/release.toml` to create a private

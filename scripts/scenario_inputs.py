@@ -1,0 +1,129 @@
+"""Validate evaluator bindings before a suite accepts a trace or records a reference."""
+
+import subprocess
+from collections import Counter
+from functools import cache
+from xml.etree import ElementTree
+
+from eval_common import Invalid, require
+
+
+@cache
+def capabilities(binary):
+    result = subprocess.run(
+        [binary, "--help"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    require(result.returncode == 0, "could not identify m1-eval capabilities")
+    return set(result.stdout.split())
+
+
+def scenario_bindings(scenario):
+    for field, kind in (
+        ("inputs", "input"),
+        ("overrides", "override"),
+        ("initial_state", "initial_state"),
+    ):
+        entries = scenario.get(field, [])
+        require(isinstance(entries, list), f"invalid {field}")
+        seen = set()
+        for entry in entries:
+            name = entry.get("channel") if isinstance(entry, dict) else None
+            require(isinstance(name, str) and name.strip(), f"invalid {kind} channel")
+            require(name not in seen, f"duplicate {kind} target")
+            seen.add(name)
+            yield kind, name
+
+
+def legacy_targets(project, bindings, details):
+    # v0.6.2 echoes even unknown input names into its output. Only accept
+    # unambiguous scalar declarations we can verify in the project itself.
+    if not bindings:
+        return
+    data = project.read_bytes()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1252", errors="replace")
+    try:
+        document = ElementTree.fromstring(text)
+    except ElementTree.ParseError:
+        raise Invalid("cannot read project input declarations") from None
+    components = document.findall(".//ComponentStream/List/Component")
+    counts = Counter(c.get("Name") for c in components)
+    scalars = {
+        c.get("Name")
+        for c in components
+        if c.get("Classname") in {"BuiltIn.Channel", "BuiltIn.Parameter", "BuiltIn.Constant"}
+    }
+    for kind, name in bindings:
+        if counts[name] != 1 or name not in scalars:
+            label = f"{kind} target {name!r}" if details else f"{kind} target"
+            raise Invalid(
+                f"unknown or ambiguous {label}, use exact trace paths for inputs and overrides "
+                "or an evaluator with --strict-inputs for scoped names"
+            )
+
+
+def evaluator_options(args, project, scenario):
+    bindings = list(scenario_bindings(scenario))
+    flags = capabilities(args.eval_bin)
+    options = []
+    if b"--strict-inputs" in flags:
+        options.append("--strict-inputs")
+    else:
+        legacy_targets(project, bindings, args.details)
+    if b"--trace-format" in flags and b"aligned" in flags:
+        options.extend(["--trace-format", "aligned"])
+    return options, bindings
+
+
+def check_bindings(trace, options, bindings):
+    if "aligned" not in options:
+        return
+    require(trace.get("trace_version") == 2, "expected an aligned trace")
+    diagnostics = trace.get("input_diagnostics")
+    require(
+        isinstance(diagnostics, dict)
+        and diagnostics.get("unknown") == []
+        and isinstance(diagnostics.get("bindings"), list),
+        "missing or unresolved input bindings",
+    )
+    resolved = []
+    for binding in diagnostics["bindings"]:
+        require(
+            isinstance(binding, dict)
+            and isinstance(binding.get("path"), str)
+            and binding["path"].strip(),
+            "unresolved input binding",
+        )
+        resolved.append((binding.get("kind"), binding.get("name")))
+    require(Counter(resolved) == Counter(bindings), "scenario bindings differ from the trace")
+    channels = trace.get("channels")
+    sources = trace.get("channel_sources")
+    require(
+        isinstance(channels, dict)
+        and isinstance(sources, dict)
+        and channels.keys() == sources.keys(),
+        "missing channel sources",
+    )
+    for path, samples in channels.items():
+        provenance = sources[path]
+        require(
+            isinstance(samples, list)
+            and isinstance(provenance, list)
+            and len(samples) == len(provenance) == len(trace["time"]),
+            "incomplete aligned channel",
+        )
+        for sample, source in zip(samples, provenance):
+            require(
+                (sample is None and source is None)
+                or (
+                    sample is not None
+                    and source in ("computed", "external", "held", "held_external")
+                ),
+                "invalid aligned sample provenance",
+            )

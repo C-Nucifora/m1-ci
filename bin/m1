@@ -35,6 +35,7 @@ Usage: m1 COMMAND [ARGS...]
 
 Tools: fmt, lint, typecheck, project, can, eval. Omit TOOL to select all.
 Use --details with regression, scenario or can, and --record with regression.
+Add --failure-file FILE [--workspace DIR] to save a local replay.
 See docs/cli.md for examples. Help and doctor never install tools.
 HELP
 }
@@ -184,7 +185,7 @@ check_project() (
 )
 
 run_suite() {
-  local kind="${1:-}" hook arg suite=""
+  local kind="${1:-}" hook arg suite="" value_for=""
   case "$kind" in
     regression) hook=m1-regression ;;
     scenario) hook=m1-scenario ;;
@@ -196,7 +197,15 @@ run_suite() {
   # The underlying Python runners also accept --eval-bin. Keep that choice
   # with the hook, and pass only the public options through.
   for arg in "$@"; do
+    if [ -n "$value_for" ]; then
+      [ -n "$arg" ] && [[ "$arg" != -* ]] || usage_error "Expected a path after $value_for."
+      value_for=""
+      continue
+    fi
     case "$arg" in
+      --failure-file|--workspace)
+        [ "$kind" != conformance ] || usage_error "Conformance takes only SUITE.toml."
+        value_for="$arg" ;;
       --details) [ "$kind" != conformance ] || usage_error "Conformance takes only SUITE.toml." ;;
       --record) [ "$kind" = regression ] || usage_error "Only regression supports --record." ;;
       -*) usage_error "Unknown test option." ;;
@@ -205,6 +214,7 @@ run_suite() {
         suite="$arg" ;;
     esac
   done
+  [ -z "$value_for" ] || usage_error "Expected a path after $value_for."
   [ -f "$suite" ] || usage_error "Expected an existing suite file."
   exec "$HOOKS_DIR/$hook" "$@"
 }

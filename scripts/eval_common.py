@@ -27,7 +27,11 @@ class Invalid(Exception):
 
 
 class Mismatch(Exception):
-    """A difference between two valid results."""
+    """A difference between two valid results. Context stays in private reports."""
+
+    def __init__(self, message, *, tick=0, **context):
+        super().__init__(message)
+        self.context = {"tick": tick, **context}
 
 
 def require(condition, message):
@@ -113,7 +117,12 @@ def tick_count(duration, rate):
     return count
 
 
-def evaluate(args, paths, *, modified=None):
+def evaluate(args, paths, scenario, *, modified=None):
+    from scenario_inputs import check_bindings, evaluator_options
+
+    options, bindings = evaluator_options(
+        args, paths["project"], scenario if modified is None else modified
+    )
     with tempfile.TemporaryDirectory() as directory:
         trace = Path(directory) / "trace.json"
         if modified is not None:
@@ -121,7 +130,7 @@ def evaluate(args, paths, *, modified=None):
             scenario = Path(directory) / "scenario.json"
             scenario.write_text(json.dumps(modified, allow_nan=False), encoding="utf-8")
             paths = {**paths, "scenario": scenario}
-        command = [args.eval_bin]
+        command = [args.eval_bin, *options]
         for key in ("project", "scenario", "config"):
             if key in paths:
                 command.extend([f"--{key}", paths[key]])
@@ -134,6 +143,7 @@ def evaluate(args, paths, *, modified=None):
         require(result.returncode == 0, "m1-eval failed")
         data = read_json(trace.read_bytes())
         require(isinstance(data, dict), "invalid m1-eval trace")
+        check_bindings(data, options, bindings)
         return data
 
 
@@ -219,6 +229,29 @@ def can_events(events, times, reference):
         )
         selected.append({key: event[key] for key in fields})
     return selected
+
+
+def compare_events(expected, actual, details):
+    """Point a replay at the first lost, extra or different frame."""
+    for index, (want, got) in enumerate(zip(expected, actual), 1):
+        for field, value in want.items():
+            if value != got[field]:
+                label = f"event {index} {field}"
+                if details:
+                    label += f" (expected {value!r}, got {got[field]!r})"
+                raise Mismatch(
+                    label,
+                    tick=min(want["base_tick"], got["base_tick"]),
+                    expected=value,
+                    actual=got[field],
+                )
+    if len(expected) != len(actual):
+        longer = expected if len(expected) > len(actual) else actual
+        tick = longer[min(len(expected), len(actual))]["base_tick"]
+        label = "event count"
+        if details:
+            label += f" (expected {len(expected)}, got {len(actual)})"
+        raise Mismatch(label, tick=tick, expected=len(expected), actual=len(actual))
 
 
 def virtual_can(trace):

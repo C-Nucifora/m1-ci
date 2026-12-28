@@ -41,7 +41,7 @@ def matches(test, channels, count, field, details):
     path, compare, expected = test
     label = f"{field} channel {path!r}" if details else f"{field} channel"
     if path not in channels:
-        raise Mismatch(f"missing {label}")
+        raise Mismatch(f"missing {label}", channel=path)
     samples = channels[path]
     require(isinstance(samples, list), f"invalid {label}")
     if len(samples) != count:
@@ -115,7 +115,13 @@ def check_assertion(rule, trace, *, details=False, supplied=()) -> int:
             reason = f"invariant failed at tick {tick}"
             if details:
                 reason += f" (expected {rule['expect']!r}, got {channels[path][tick]!r})"
-            raise Mismatch(reason)
+            raise Mismatch(
+                reason,
+                tick=tick,
+                channel=path,
+                expected=rule["expect"],
+                actual=channels[path][tick],
+            )
         return count
 
     active = matches(when, channels, count, "when", details)
@@ -140,10 +146,16 @@ def check_assertion(rule, trace, *, details=False, supplied=()) -> int:
                     f" (when {rule['when']!r}, expect {rule['expect']!r} within "
                     f"{rule.get('within_ms', 0)} ms for {rule.get('hold_ms', 0)} ms)"
                 )
-            raise Mismatch(reason)
+            raise Mismatch(
+                reason,
+                tick=tick,
+                channel=path,
+                expected=rule["expect"],
+                actual=channels[path][tick],
+            )
     if not triggers:
         reason = "no trigger"
         if details:
             reason += f" for {rule['when']!r}"
-        raise Mismatch(reason)
+        raise Mismatch(reason, tick=count - 1, channel=when[0], expected=rule["when"])
     return triggers

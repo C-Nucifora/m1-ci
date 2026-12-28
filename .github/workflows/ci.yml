@@ -269,6 +269,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/scenarios.sh
+      - name: Check private failure replays and reject misspelled inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/failure-replay.sh
       - name: Check the local command and reject synthetic conformance evidence
         env:
           GH_TOKEN: ${{ github.token }}

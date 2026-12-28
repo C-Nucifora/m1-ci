@@ -18,6 +18,7 @@ from eval_common import (
     can_events,
     case_path,
     clock,
+    compare_events,
     evaluate,
     input_paths,
     load_scenario,
@@ -26,6 +27,13 @@ from eval_common import (
     read_json,
     require,
     virtual_can,
+)
+from failure_replay import (
+    add_replay_options,
+    finish_replay,
+    prepare_replay,
+    remember_failure,
+    start_case,
 )
 
 
@@ -81,20 +89,39 @@ def samples(data, case, args, reference=False):
     if reference:
         require(list(channels) == names, "channel selection changed")
     selected = {}
+    provenance = data.get("channel_sources")
+    if reference and data["version"] == 2:
+        require(isinstance(provenance, dict) and list(provenance) == names, "invalid provenance")
     for index, name in enumerate(names, 1):
         label = f"channel {name!r}" if args.details else f"channel {index}"
         if name not in channels:
             if args.record:
                 raise Invalid(f"{label} missing")
-            raise Mismatch(f"{label} missing")
+            raise Mismatch(f"{label} missing", channel=name)
         values = channels[name]
         require(isinstance(values, list) and len(values) == len(times), f"incomplete {label}")
+        require(any(value is not None for value in values), f"no samples for {label}")
+        if provenance is not None:
+            require(
+                isinstance(provenance[name], list) and len(provenance[name]) == len(times),
+                f"incomplete provenance for {label}",
+            )
         for tick, value in enumerate(values):
+            if provenance is not None:
+                source = provenance[name][tick]
+                if source is None and value is None:
+                    continue
+                require(
+                    source in ("computed", "held", "external", "held_external"),
+                    f"invalid provenance for {label}",
+                )
             require(
                 number(value) or isinstance(value, (bool, str)), f"invalid {label} at tick {tick}"
             )
         selected[name] = values
     result = {"time": times, "channels": selected}
+    if provenance is not None:
+        result["channel_sources"] = {name: provenance[name] for name in names}
     if reference:
         indices = data.get("external_channels", [])
         require(
@@ -119,7 +146,7 @@ def samples(data, case, args, reference=False):
     return result
 
 
-def compare(label, expected, actual, details, abs_tol=0, rel_tol=0):
+def compare(label, expected, actual, details, abs_tol=0, rel_tol=0, **context):
     # Keep booleans distinct from 0/1 and avoid rounding large exact integers.
     if type(expected) is type(actual) and expected == actual:
         return
@@ -133,7 +160,7 @@ def compare(label, expected, actual, details, abs_tol=0, rel_tol=0):
                 return
     if details:
         label += f" (expected {expected!r}, got {actual!r})"
-    raise Mismatch(label)
+    raise Mismatch(label, expected=expected, actual=actual, **context)
 
 
 def compare_results(expected, actual, args):
@@ -150,6 +177,15 @@ def compare_results(expected, actual, args):
     for index, (name, values) in enumerate(expected["channels"].items(), 1):
         label = f"channel {name!r}" if args.details else f"channel {index}"
         for tick, (want, got) in enumerate(zip(values, actual["channels"][name])):
+            if "channel_sources" in expected:
+                compare(
+                    f"{label} source at tick {tick}",
+                    expected["channel_sources"][name][tick],
+                    actual["channel_sources"][name][tick],
+                    args.details,
+                    tick=tick,
+                    channel=name,
+                )
             compare(
                 f"{label} at tick {tick}",
                 want,
@@ -157,12 +193,11 @@ def compare_results(expected, actual, args):
                 args.details,
                 actual["abs_tol"],
                 actual["rel_tol"],
+                tick=tick,
+                channel=name,
             )
     if "can" in expected:
-        compare("event count", len(expected["can"]), len(actual["can"]), args.details)
-        for index, (want, got) in enumerate(zip(expected["can"], actual["can"]), 1):
-            for field, value in want.items():
-                compare(f"event {index} {field}", value, got[field], args.details)
+        compare_events(expected["can"], actual["can"], args.details)
 
 
 def check_case(case, paths, args):
@@ -178,6 +213,9 @@ def check_case(case, paths, args):
     if not args.record:
         expected = read_json(paths["reference"].read_bytes())
         fields = settings.keys() | {"time", "channels", "base_period_s"}
+        if isinstance(expected, dict) and expected.get("version") == 2:
+            fields.add("channel_sources")
+            settings["version"] = 2
         if case.get("can"):
             fields.add("can")
         require(
@@ -195,8 +233,12 @@ def check_case(case, paths, args):
         )
         samples(expected, case, args, reference=True)
 
-    trace = evaluate(args, paths)
+    trace = evaluate(args, paths, scenario)
     actual = {**settings, "base_period_s": clock(trace, scenario), **samples(trace, case, args)}
+    if args.record and "channel_sources" in actual:
+        actual["version"] = 2
+    if settings["version"] == 2:
+        require("channel_sources" in actual, "reference requires an aligned evaluator")
     if args.record:
         return json.dumps(actual, allow_nan=False, indent=2) + "\n"
     compare_results(expected, actual, args)
@@ -212,11 +254,13 @@ def main():
     parser.add_argument(
         "--record", action="store_true", help="create new references locally for review"
     )
+    add_replay_options(parser)
     args = parser.parse_args()
     if args.record and any(os.environ.get(key) for key in ("CI", "GITHUB_ACTIONS", "PRE_COMMIT")):
         print("Cannot record regression references in CI or pre-commit.", file=sys.stderr)
         return 2
     try:
+        prepare_replay(args)
         root, cases = load_suite(args.suite)
     except (OSError, ValueError, RuntimeError, Invalid) as error:
         print(f"Invalid regression suite ({error})" if args.details else "Invalid regression suite")
@@ -230,12 +274,14 @@ def main():
             paths = case_paths(root, case, args.record)
             output = paths["reference"]
             require(output not in candidates, "duplicate reference path")
+            start_case(args, "regression", index, case, paths)
             result = check_case(case, paths, args)
             if args.record:
                 candidates[output] = result
             else:
                 print(f"{label} passed")
         except Mismatch as error:
+            remember_failure(args, error)
             print(f"{label} failed on {error}")
             status = max(status, 1)
         except Invalid as error:
@@ -259,7 +305,7 @@ def main():
                 reason = f" ({error})" if args.details else ""
                 print(f"- Regression case {index} could not create reference{reason}")
                 return 2
-    return status
+    return finish_replay(args, status)
 
 
 if __name__ == "__main__":
