@@ -38,8 +38,11 @@ Usage: m1 COMMAND [ARGS...]
   --version                      Show the m1-ci version
 
 Tools: fmt, lint, typecheck, project, can, eval, visualiser. Omit TOOL to select all.
-Use --details with regression, scenario or can, and --record with regression.
-Add --failure-file FILE [--workspace DIR] to save a local replay.
+Use --details with regression, scenario, can or can-load for local diagnostics.
+With regression, scenario or can, add --failure-file FILE [--workspace DIR]
+to save a local replay. Regression accepts --record or --impact FILE.
+Use --report FILE with impact or can-load to save a private JSON report.
+Impact also accepts --markdown FILE. Use --fail-on-warning with can-load.
 See docs/cli.md for examples. Help and doctor never install tools.
 HELP
 }
@@ -135,7 +138,7 @@ check_project() (
   done
   if [ "$all" = true ]; then
     [ -z "$project" ] && [ -d "${root:-.}" ] || usage_error "--all expects a directory."
-  elif [ -z "$project" ] && [ -f "$root" ] && [[ "$root" == *.m1prj ]]; then
+  elif [ -z "$project" ] && [ -f "$root" ] && [[ "$root" == *.[mM]1[pP][rR][jJ] ]]; then
     project="$root"
     root=""
   fi
@@ -277,13 +280,10 @@ selected_tool=""
 case "$command_name" in
   help|-h|--help) usage; exit 0 ;;
   version|-V|--version) printf 'm1-ci %s\n' "$(<"$checkout/VERSION")"; exit 0 ;;
-  projects)
-    [ "$#" -le 1 ] || usage_error "Expected one project directory."
-    exec python3 -I -B "$checkout/scripts/project_scope.py" --root "${1:-.}" --exclude "$checkout" matrix ;;
   simulate) selected_tool=m1-eval ;;
   release) exec python3 -I -B "$checkout/scripts/firmware-release.py" "$@" ;;
   can|project|fmt|lint|typecheck) selected_tool="m1-$command_name" ;;
-  doctor|install|init|check|test) ;;
+  doctor|install|init|projects|check|test) ;;
   *) usage_error "Unknown command." ;;
 esac
 
@@ -304,7 +304,12 @@ if [ "$show_help" = true ] && { [ -z "$selected_tool" ] || [ -z "$cache_home" ];
   usage
   exit 0
 fi
-if [ "$command_name" = init ]; then init_config "$@"; exit 0; fi
+case "$command_name" in
+  init) init_config "$@"; exit 0 ;;
+  projects)
+    [ "$#" -le 1 ] || usage_error "Expected one project directory."
+    exec python3 -I -B "$checkout/scripts/project_scope.py" --root "${1:-.}" --exclude "$checkout" matrix ;;
+esac
 [ -n "$cache_home" ] || usage_error "Set HOME, XDG_CACHE_HOME or M1_CI_CACHE for the hook cache."
 
 # shellcheck source=hooks/lib.sh disable=SC1091

@@ -2,6 +2,10 @@
 # Run the real discovery helper against nested, sibling and script-only layouts.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
+help="$(unset HOME M1_CI_CACHE XDG_CACHE_HOME; "$repo/bin/m1" projects --help)"
+for flag in --report --markdown --impact --fail-on-warning --details; do
+  grep -q -- "$flag" <<<"$help"
+done
 python3 -I -B - "$repo" <<'PY'
 import json
 import os
