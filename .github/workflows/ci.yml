@@ -255,6 +255,10 @@ jobs:
           find tests/fixture -name '*.m1scr' -print0 | xargs -0 ./hooks/m1-lint
           find tests/fixture -name '*.m1scr' -print0 | xargs -0 ./hooks/m1-typecheck
           ./hooks/m1-project-validate tests/fixture/Project.m1prj
+      - name: Verify both calibration name forms and reject conflicting values
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/calibration.sh
       - name: Run the virtual CAN hook on the DBC example
         env:
           GH_TOKEN: ${{ github.token }}

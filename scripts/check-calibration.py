@@ -68,16 +68,40 @@ def check_schema(schema, data):
         fail("xmllint could not check the schema and calibration.")
 
 
-def missing_count(exporter, project, calibration):
-    command = [
-        exporter,
-        "--format",
-        "json",
-        "--missing-only",
-        "--baseline",
-        calibration,
-        project,
-    ]
+def key(name):
+    if not name or any(not part.strip() for part in name.split(".")):
+        fail("Missing or invalid parameter name.", 1)
+    return name if name == "Root" or name.startswith("Root.") else f"Root.{name}"
+
+
+def calibration_keys(project, calibration):
+    # Older exporters compare the literal spelling of a baseline name. Resolve
+    # the two accepted spellings before measuring coverage on every release.
+    symbols = {node.get("Name") for node in project.findall(".//ComponentStream/List/Component")}
+    seen, parameters = set(), set()
+    for parent in calibration.iter():
+        for entry in parent:
+            if entry.tag not in ("Parameter", "Table"):
+                continue
+            if parent.tag not in ("Configuration", "Group"):
+                fail("Unexpected calibration entry.", 1)
+            name = entry.get("Name")
+            path = key(name)
+            if path != name and path in symbols and name in symbols:
+                fail("Ambiguous calibration path.", 1)
+            if path in seen:
+                fail("Duplicate calibration path.", 1)
+            seen.add(path)
+            if entry.tag == "Parameter":
+                cells = entry.findall("Cell")
+                if len(cells) != 1 or len(cells[0]):
+                    fail("A parameter must have one scalar cell.", 1)
+                parameters.add(path)
+    return parameters
+
+
+def missing_count(exporter, project, calibration, present):
+    command = [exporter, "--format", "json", "--baseline", calibration, project]
     try:
         output = subprocess.check_output(command, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.CalledProcessError):
@@ -88,7 +112,10 @@ def missing_count(exporter, project, calibration):
             isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"]
             for row in rows
         ):
-            return len(rows)
+            names = {key(row["name"]) for row in rows}
+            if len(names) != len(rows):
+                fail("Ambiguous project parameter names.", 1)
+            return len(names - present)
     except (ValueError, RecursionError):
         pass
     fail("Unexpected JSON from m1-cfg-export.")
@@ -112,7 +139,10 @@ def main():
 
     if args.schema:
         check_schema(args.schema.absolute(), data)
-    count = missing_count(args.exporter, args.project.absolute(), args.calibration.absolute())
+    present = calibration_keys(root, calibration)
+    count = missing_count(
+        args.exporter, args.project.absolute(), args.calibration.absolute(), present
+    )
     print(f"Missing project parameters: {count}")
     if count and args.require_all:
         sys.exit(1)
