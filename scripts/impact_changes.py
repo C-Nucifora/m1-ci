@@ -4,7 +4,9 @@ import hashlib
 import math
 import re
 import subprocess
+from collections import defaultdict
 from decimal import Decimal, InvalidOperation
+from string import ascii_lowercase, ascii_uppercase
 from xml.etree import ElementTree as ET
 
 from eval_common import Invalid, read_json, require
@@ -186,19 +188,77 @@ def legacy_changes(base, project):
     return rows
 
 
-def source_hashes(paths):
-    project = paths["project"]
-    _, nodes = component_list(xml(project))
-    owners = {}
+ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
+
+
+def source_owners(directory, document, *, legacy=False):
+    _, nodes = component_list(document)
+    owners, folded = defaultdict(list), defaultdict(list)
+    basenames = defaultdict(list)
     for node in nodes:
+        kind = node.get("Classname", "")
+        if kind not in {"BuiltIn.MethodUser", "BuiltIn.EventKernel"} and not kind.startswith(
+            ("BuiltIn.FuncUser", "BuiltIn.CalFuncUser", "BuiltIn.FuncGenerated")
+        ):
+            continue
         name = node.get("Name")
         filename = node.get("Filename") or (name.removeprefix("Root.") + ".m1scr")
-        owners.setdefault(filename.replace(chr(92), "/"), []).append(name)
+        filename = filename.replace("\\", "/")
+        owners[filename].append(node)
+        folded[filename.translate(ASCII_LOWER)].append(node)
+        basenames[filename.rsplit("/", 1)[-1].translate(ASCII_LOWER)].append(node)
+    for path in inputs(directory):
+        rel = path.relative_to(directory).as_posix()
+        # Prefer exact paths. A case-insensitive match must have one owner.
+        # Keep the original filename in the report, even for unmatched files.
+        owners_for_path = (
+            owners.get(rel)
+            or owners.get(path.name)
+            or folded.get(rel.translate(ASCII_LOWER))
+            or folded.get(path.name.translate(ASCII_LOWER), [])
+        )
+        if legacy and path.suffix.lower() == ".m1scr":
+            matches = basenames[path.name.translate(ASCII_LOWER)]
+            require(len(matches) <= 1, "ambiguous project script declarations")
+            require(not matches or owners_for_path, "script path differs from its declaration")
+        yield path, rel, owners_for_path[0] if len(owners_for_path) == 1 else None
+
+
+def prepare_legacy_snapshot(project):
+    """Adapt unique script names for basename-only tools after comparing the originals."""
+    document = xml(project)
+    changed = False
+    seen = set()
+    for path, _, owner in list(source_owners(project.parent, document, legacy=True)):
+        if path.suffix.lower() != ".m1scr":
+            continue
+        key = path.name.translate(ASCII_LOWER)
+        require(key not in seen, "legacy tools require unique script basenames")
+        seen.add(key)
+        if owner is None:
+            continue
+        declared = owner.get("Filename") or (owner.get("Name").removeprefix("Root.") + ".m1scr")
+        basename = declared.replace("\\", "/").rsplit("/", 1)[-1]
+        basename = basename[: -len(".m1scr")] + ".m1scr"
+        # Only correct case on an already discovered private copy. A directory
+        # from the descriptor is never used as an output location.
+        require(basename.translate(ASCII_LOWER) == key, "invalid script declaration")
+        if path.name != basename:
+            target = path.with_name(basename)
+            require(not target.exists() or target.samefile(path), "ambiguous script spelling")
+            path.rename(target)
+        if declared != basename:
+            owner.set("Filename", basename)
+            changed = True
+    if changed:
+        ET.ElementTree(document).write(project, encoding="utf-8", xml_declaration=True)
+
+
+def source_hashes(paths):
+    project = paths["project"]
     result = {}
-    for path in inputs(project.parent):
-        rel = path.relative_to(project.parent).as_posix()
-        owners_for_path = owners.get(rel, owners.get(path.name, []))
-        key = owners_for_path[0] if len(owners_for_path) == 1 else rel
+    for path, rel, owner in source_owners(project.parent, xml(project)):
+        key = owner.get("Name") if owner is not None else rel
         section = "script" if path.suffix.lower() == ".m1scr" else "dbc"
         digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
         result[section, key, rel] = digest

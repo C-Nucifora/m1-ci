@@ -191,7 +191,9 @@ def observations(before, after, limits):
     for index, (old, new) in enumerate(zip_longest(before["can"], after["can"])):
         if old != new:
             frames.append({"index": index, "before": old, "after": new})
-    defaulted = after.get("input_diagnostics", {}).get("defaulted", after.get("external", []))
+    # Legacy external contains explicit seeds as well as substituted values.
+    defaulted = after.get("input_diagnostics", {}).get("defaulted")
+    require(defaulted is None or isinstance(defaulted, list), "invalid input diagnostics")
     return {
         "same_time_grid": comparable,
         "ticks": len(after["time"]),

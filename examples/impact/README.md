@@ -32,6 +32,9 @@ Keep raw reports and calibration files out of public artifacts and commits.
 All paths are relative to the review file. Put both revisions on disk.
 The check reads each project's own scripts and CAN databases, skipping
 nested projects and Git metadata. It refuses links inside a project.
+The comparison keeps the original paths. For older tools that require
+exact script basenames, the runner matches the declared names in a private
+copy and rejects duplicate basenames. The source project stays unchanged.
 
 - `project` selects the proposed descriptor. Set `base` to the previous
   descriptor for a firmware change. Omit it to compare two tunes on the
@@ -67,7 +70,9 @@ categories are `calibration`, `project`, `scripts`, `unmapped`, `outputs`,
 `timing`, `default_inputs` and `uncovered`. Policies are optional. An
 explicit numeric limit always gates the result.
 
-The `uncovered` policy needs an evaluator with `--execution-coverage`.
+The `default_inputs` policy requires an evaluator that distinguishes
+explicit inputs from substituted defaults. The `uncovered` policy needs
+an evaluator with `--execution-coverage`.
 Older evaluators report coverage as unavailable and cannot pass that
 policy. Simulated sensor, actuator, serial and bus settings also require
 an evaluator that declares the relevant capabilities. Exit 0 means all

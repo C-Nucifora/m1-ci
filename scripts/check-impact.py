@@ -21,9 +21,10 @@ from eval_common import (
     tomllib,
 )
 from failure_replay import write_new, write_text
-from impact_changes import compare
+from impact_changes import compare, prepare_legacy_snapshot
 from impact_trace import affected, graph, observations, run
 from project_inputs import isolate
+from scenario_inputs import capabilities
 
 CATEGORIES = {
     "calibration",
@@ -118,10 +119,31 @@ def categories(changes, impact, observed):
             flags.add("can")
         else:
             flags.add("project")
-        if any(s in field for s in ("security", "permission", "access")):
-            flags.add("permissions")
-        if "trigger" in field or "rate" in field:
-            flags.add("triggers")
+        # Script and DBC fields hold filenames. Tag names are also user text.
+        if section in {"project", "component"} and not field.startswith("usertag."):
+            key = field.rsplit(".", 1)[-1]
+            if key in {
+                "security",
+                "access",
+                "accesslevel",
+                "permission",
+                "permissions",
+                "readsecurity",
+                "writesecurity",
+                "securitylevel",
+                "readaccess",
+                "writeaccess",
+            }:
+                flags.add("permissions")
+            if key in {
+                "selectedtrigger",
+                "trigger",
+                "rate",
+                "ratehz",
+                "frequency",
+                "calculationrate",
+            }:
+                flags.add("triggers")
     if impact["unmapped"]:
         flags.add("unmapped")
     if observed:
@@ -173,6 +195,11 @@ def review(args):
         root = Path(temporary)
         previous, current = isolate(base, root / "base"), isolate(project, root / "project")
         changes, engine = compare(args.project_bin, previous, current)
+        if b"--impact" not in capabilities(args.visualiser_bin) or (
+            "scenario" in project and b"--strict-inputs" not in capabilities(args.eval_bin)
+        ):
+            for paths in (previous, current):
+                prepare_legacy_snapshot(paths["project"])
         graphs = [
             graph(args.visualiser_bin, paths, root / f"graph-{index}.json")
             for index, paths in enumerate((previous, current))
@@ -184,6 +211,10 @@ def review(args):
             old = run(args, previous, scenario, previous["project"].parent)
             new = run(args, current, scenario, current["project"].parent)
             observed = observations(old, new, limits)
+            require(
+                "default_inputs" not in policies or observed["defaulted"] is not None,
+                "default input policy requires input diagnostics",
+            )
             require(
                 "uncovered" not in policies or observed["coverage"] is not None,
                 "coverage policy requires execution coverage",
@@ -225,6 +256,10 @@ def summary(report):
             )
         else:
             yield "- Different sample clocks. Channel deltas are unavailable."
+        if observed["defaulted"] is None:
+            yield "- The evaluator did not distinguish supplied and defaulted inputs."
+        else:
+            yield f"- Defaulted inputs: {len(observed['defaulted'])}."
         coverage = observed["coverage"]
         if coverage:
             yield f"- Decision outcomes: {coverage['covered_outcomes']} of {coverage['total_outcomes']}."

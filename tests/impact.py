@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 from eval_common import Invalid
-from impact_changes import calibration_fields
+from impact_changes import calibration_fields, prepare_legacy_snapshot, source_hashes
 from impact_trace import affected, observations
 
 
@@ -93,6 +93,11 @@ def check(args, root):
     review(1)
     spec.write_text('fail_on = ["uncovered"]\n' + original)
     review(1 if report["observed"]["coverage"] else 2)
+    spec.write_text(
+        'fail_on = ["default_inputs"]\nproject = "../regression/Project.m1prj"\n'
+        'scenario = "../regression/scenario.toml"\n'
+    )
+    review(0 if report["observed"]["defaulted"] is not None else 2)
     spec.write_text(original.replace("Root.Controller.Output", "PRIVATE.Missing"))
     review(2)
     spec.write_text(original.replace("min = 0", "min = 41"))
@@ -133,6 +138,45 @@ def check(args, root):
     descriptor.write_text(xml)
     script.write_text(version)
 
+    # The released visualiser silently drops reads and writes for mixed-case
+    # scripts. Both tool generations must reach the output and preserve the source.
+    mixed = script.with_name("CONTROLLER UPDATE.M1SCR")
+    script.rename(mixed)
+    spec.write_text(original)
+    review(0, "--report", "mixed.json")
+    assert json.loads((root / "mixed.json").read_bytes())["affected"] == report["affected"]
+    assert mixed.name in {p.name for p in script.parent.iterdir()}
+    assert descriptor.read_text() == xml and mixed.read_text() == version
+    subdir = mixed.parent / "Code"
+    subdir.mkdir()
+    moved = subdir / mixed.name
+    mixed.rename(moved)
+    relative = xml.replace("Controller Update.m1scr", r"code\Controller Update.M1SCR")
+    descriptor.write_text(relative)
+    spec.write_text(original.split("scenario =")[0])
+    review(0, "--report", "relative.json")
+    assert json.loads((root / "relative.json").read_bytes())["affected"] == report["affected"]
+    assert descriptor.read_text() == relative and moved.read_text() == version
+    moved.rename(mixed)
+    descriptor.write_text(xml)
+    mixed.rename(script)
+
+    # Only property keys classify permissions and schedules.
+    for folder in ("regression", "before"):
+        parent = root / folder
+        (parent / "Controller Update.m1scr").rename(parent / "Access Rate.m1scr")
+        (parent / "Project.m1prj").write_text(
+            xml.replace("Controller Update.m1scr", "Access Rate.m1scr")
+        )
+    (root / "before/Access Rate.m1scr").write_text(version.replace("0.5", "0.25"))
+    spec.write_text(
+        'base = "../before/Project.m1prj"\nproject = "../regression/Project.m1prj"\n'
+        'fail_on = ["permissions", "triggers"]\n'
+    )
+    review(0)
+    (root / "regression/Access Rate.m1scr").rename(script)
+    descriptor.write_text(xml)
+
     # Reordering must preserve case identities and run even non-priority cases.
     regression = [
         REPO / "scripts/check-regression.py",
@@ -155,6 +199,48 @@ def check(args, root):
 
 
 def vectors(root):
+    project = root / "case" / "Project.m1prj"
+    folder = project.parent / "Scripts"
+    folder.mkdir(parents=True)
+    (folder / "DEVICE.M1SCR").write_text("Output = 0;")
+    filename = "Scripts/DEVICE.M1SCR"
+
+    def owner(*names, kind="BuiltIn.FuncUser"):
+        components = "".join(
+            f'<Component Name="Root.F{i}" Classname="{kind}" Filename="{name}"/>'
+            for i, name in enumerate(names)
+        )
+        project.write_text(f"<Project>{components}</Project>")
+        ((kind, name, rel),) = source_hashes({"project": project})
+        assert kind == "script" and rel == filename
+        return name
+
+    assert owner("Device.m1scr") == "Root.F0"
+    assert owner(r"scripts\Device.m1scr") == "Root.F0"
+    assert owner("Device.m1scr", "DEVICE.M1SCR") == "Root.F1"
+    assert owner("Device.m1scr", "device.m1scr") == filename
+    assert owner("unrelated.m1scr") == filename
+    for kind in ("CalFuncUser", "FuncGenerated", "MethodUser", "EventKernel"):
+        assert owner(r"scripts\Device.m1scr", kind="BuiltIn." + kind) == "Root.F0"
+    assert owner("Device.m1scr", kind="BuiltIn.Channel") == filename
+    for names in (("Device.m1scr", "scripts/Device.m1scr"), ("Elsewhere/Device.m1scr",)):
+        owner(*names)
+        try:
+            prepare_legacy_snapshot(project)
+        except Invalid:
+            continue
+        raise AssertionError("accepted a conflicting source declaration")
+    project.write_text(
+        '<Project><Component Classname="BuiltIn.FuncUser" Filename="Device.m1scr" Name="Root.F1"/>'
+        '<Component Classname="BuiltIn.FuncUser" Name="Root.Device"/></Project>'
+    )
+    try:
+        prepare_legacy_snapshot(project)
+    except Invalid:
+        pass
+    else:
+        raise AssertionError("claimed a script with both implicit and explicit ownership")
+
     file = root / "table.m1cfg"
     source = """<Configuration><Table Name="Tune">
         <X><Cells><Cell>0</Cell><Cell>1</Cell></Cells></X>
