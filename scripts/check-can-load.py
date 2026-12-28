@@ -2,6 +2,7 @@
 """Check classic CAN schedules, simulated traffic, timing and buffer pressure."""
 
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -15,7 +16,6 @@ from eval_common import (
     case_path,
     clock,
     evaluate,
-    input_paths,
     load_scenario,
     load_suite,
     number,
@@ -23,6 +23,7 @@ from eval_common import (
     require,
 )
 from failure_replay import write_new
+from project_inputs import calibration, isolate
 
 METRICS = {
     "warn_percent": "scheduled_percent",
@@ -95,16 +96,42 @@ def compare_baseline(path, index, buses):
 
 
 def run_case(args, root, index, case):
+    with tempfile.TemporaryDirectory() as temporary:
+        return check_project(args, root, index, case, Path(temporary) / "project")
+
+
+def check_project(args, root, index, case, directory):
     require(
         isinstance(case, dict)
         and case.keys()
-        <= {"project", "schedule", "scenario", "bus", "allow_unscheduled", "baseline", "tx"},
+        <= {
+            "project",
+            "config",
+            "schedule",
+            "scenario",
+            "bus",
+            "allow_unscheduled",
+            "baseline",
+            "tx",
+        },
         "unknown CAN load case field",
     )
     simulation = "scenario" in case
     require(simulation or "tx" not in case, "transmission expectations need a scenario")
     require(isinstance(case.get("tx", []), list), "invalid transmission expectations")
-    project = case_path(root, case, "project") if "project" in case else None
+    require("project" in case or not (simulation or "config" in case), "missing CAN project")
+    paths = {}
+    if "project" in case:
+        project = case_path(root, case, "project")
+        paths["project"] = project
+        config = (
+            case_path(root, case, "config") if "config" in case else calibration(project.parent)
+        )
+        if config:
+            require(config.suffix.lower() == ".m1cfg", "expected a calibration file")
+            paths["config"] = config
+        paths = isolate(paths, directory)
+    project = paths.get("project")
     schedule = case_path(root, case, "schedule")
     buses, streams = load(args, schedule, project, case.get("allow_unscheduled", []))
     rules = policies(case, buses)
@@ -112,9 +139,9 @@ def run_case(args, root, index, case):
         compare_baseline(case_path(root, case, "baseline"), index, buses)
     errors = []
     if simulation:
-        paths = input_paths(root, case)
+        paths["scenario"] = case_path(root, case, "scenario")
         _, scenario = load_scenario(paths["scenario"])
-        trace = evaluate(args, paths, scenario)
+        trace = evaluate(args, paths, scenario, isolated=True)
         clock(trace, scenario)
         errors = measure(buses, streams, rules, scenario, trace, case.get("tx", []))
     warnings = []

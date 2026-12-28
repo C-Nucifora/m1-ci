@@ -69,10 +69,15 @@ inputs or missing measurements exit 2.
 
 The runner uses `m1-can load` when available. With the pinned release it
 reads the full `inspect --limit 0` inventory and uses the same classic
-CAN wire costs for payloads up to eight bytes. That release cannot isolate
-nested project directories, so the fallback refuses them. The inspector
+CAN wire costs for payloads up to eight bytes. The check gives both tools the same project sources
+and calibration, excluding Git metadata and nested project directories.
+Set `config` to choose a calibration explicitly. The inspector
 retains its existing limit of 2,000 project scripts. Buffer and queue
-budgets require an evaluator that reports those measurements. To test
+budgets require an evaluator that reports those measurements. When
+`[[simulation.buses]]` is present, the declared bitrate must match the bus
+schedule. The runner checks every request against the arbitration trace,
+including incomplete transmissions. The private report records the first
+overflow time in seconds when a receive buffer drops frames. To test
 candidate tools, run `python3 -I scripts/check-can-load.py` with
 `--can-bin PATH --eval-bin PATH` and the suite path. The hook and workflow
 always use the selected releases.

@@ -43,3 +43,29 @@ def isolate(paths, destination):
         require(not target.exists(), "conflicting project source paths")
         shutil.copyfile(source, target)
     return scoped
+
+
+def calibration(directory):
+    """Resolve one preferred calibration without crossing another project."""
+    for folder in (directory, *directory.parents):
+        entries = sorted(folder.iterdir())
+        if folder != directory and any(
+            file.name.lower() == "project.m1prj" and file.is_file() and not file.is_symlink()
+            for file in entries
+        ):
+            break
+        candidates = [
+            path
+            for path in entries
+            if path.suffix.lower() == ".m1cfg" and not path.is_symlink() and path.is_file()
+        ]
+        if candidates:
+            return min(
+                candidates,
+                key=lambda p: (
+                    p.name != "parameters.m1cfg",
+                    p.name.lower() != "parameters.m1cfg",
+                    p,
+                ),
+            )
+    return None

@@ -1,6 +1,7 @@
 """Measure simulated wire requests separately from the nominal CAN schedule."""
 
-from collections import defaultdict, deque
+import math
+from collections import Counter, defaultdict, deque
 from fractions import Fraction
 from itertools import pairwise
 
@@ -62,6 +63,10 @@ def hardware(bus, row, trace, policy):
                 and item["dropped"] + item["consumed"] + item["depth"] == item["received"],
                 "invalid CAN buffer counters",
             )
+        overflows = [item.get("first_overflow_s") for item in buffers if item["dropped"]]
+        if overflows:
+            require(all(number(t) and t >= 0 for t in overflows), "invalid CAN overflow time")
+            row["first_overflow_s"] = min(overflows)
         row["buffer_depth"] = max(item["peak_depth"] for item in buffers)
         row["buffer_drops"] = sum(item["dropped"] for item in buffers)
     elif policy.keys() & {"max_buffer_depth", "max_buffer_drops"}:
@@ -83,8 +88,49 @@ def hardware(bus, row, trace, policy):
         raise Invalid("queue budget needs traced bus contention")
 
 
+def check_wire(scenario, trace, traffic, buses):
+    # Account for requests still in flight. Distinct frames with identical
+    # identifiers, times and lengths still require separate trace entries.
+    configured = {}
+    for entry in scenario.get("simulation", {}).get("buses", []):
+        bus = entry["bus"]
+        require(
+            type(bus) is int
+            and bus in buses
+            and bus not in configured
+            and type(entry["bitrate_bps"]) is int
+            and entry["bitrate_bps"] == buses[bus]["bitrate_bps"],
+            "simulation and schedule bus bitrates must agree",
+        )
+        configured[bus] = entry["bitrate_bps"]
+    expected = Counter(
+        (bus, fmt, identifier, time, size, direction)
+        for (bus, fmt, identifier), arrivals in traffic.items()
+        if bus in configured
+        for time, size, direction in arrivals
+    )
+    actual = Counter()
+    for frame in trace.get("can_wire", []):
+        bus, fmt, identifier = stream(frame["bus"], frame["format"], frame["id"])
+        size = len(frame["bytes"])
+        start, end, arrival = frame["start_s"], frame["end_s"], frame["requested_s"]
+        require(
+            bus in configured
+            and all(number(v) for v in (start, end, arrival, frame["queued_s"]))
+            and 0 <= arrival <= start < end
+            and frame["bits"] == wire_bits(fmt, size)
+            and math.isclose(start - arrival, frame["queued_s"], abs_tol=1e-12)
+            and math.isclose(end - start, frame["bits"] / configured[bus], abs_tol=1e-12)
+            and frame["completed"] is (end <= scenario["duration_s"]),
+            "inconsistent simulated CAN wire timing",
+        )
+        actual[bus, fmt, identifier, arrival, size, frame["direction"]] += 1
+    require(actual == expected, "simulated CAN requests differ from wire trace")
+
+
 def measure(buses, streams, policies, scenario, trace, tx_rules):
     events, traffic = wire_requests(scenario, trace)
+    check_wire(scenario, trace, traffic, buses)
     requests = defaultdict(list)
     failures = []
     for key, arrivals in traffic.items():
