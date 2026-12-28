@@ -41,18 +41,23 @@ def features(binary):
 
 
 def scenario_bindings(scenario):
-    for field, kind in (
-        ("inputs", "input"),
-        ("overrides", "override"),
-        ("initial_state", "initial_state"),
+    simulation = scenario.get("simulation", {})
+    require(isinstance(simulation, dict), "invalid simulation settings")
+    for source, field, key, kind in (
+        (scenario, "inputs", "channel", "input"),
+        (scenario, "overrides", "channel", "override"),
+        (scenario, "initial_state", "channel", "initial_state"),
+        (simulation, "actuators", "feedback", "actuator_feedback"),
+        (simulation, "actuators", "command", "actuator_command"),
+        (simulation, "sensors", "channel", "sensor"),
     ):
-        entries = scenario.get(field, [])
+        entries = source.get(field, [])
         require(isinstance(entries, list), f"invalid {field}")
         seen = set()
         for entry in entries:
-            name = entry.get("channel") if isinstance(entry, dict) else None
+            name = entry.get(key) if isinstance(entry, dict) else None
             require(isinstance(name, str) and name.strip(), f"invalid {kind} channel")
-            require(name not in seen, f"duplicate {kind} target")
+            require(kind == "actuator_command" or name not in seen, f"duplicate {kind} target")
             seen.add(name)
             yield kind, name
 
@@ -71,7 +76,12 @@ def legacy_targets(project, bindings, details):
         document = ElementTree.fromstring(text)
     except ElementTree.ParseError:
         raise Invalid("cannot read project input declarations") from None
-    components = document.findall(".//ComponentStream/List/Component")
+    root = document if document.tag == "Project" else document.find("Project")
+    require(root is not None, "missing project root")
+    nested = root.findall("./ComponentStream/List/Component")
+    flat = root.findall("./Component")
+    require(not (nested and flat), "ambiguous component lists")
+    components = nested or flat
     counts = Counter(c.get("Name") for c in components)
     scalars = {
         c.get("Name")
