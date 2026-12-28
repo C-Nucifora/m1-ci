@@ -68,16 +68,18 @@ def check_schema(schema, data):
         fail("xmllint could not check the schema and calibration.")
 
 
-def key(name):
+def key(name, symbols):
     if not name or any(not part.strip() for part in name.split(".")):
         fail("Missing or invalid parameter name.", 1)
-    return name if name == "Root" or name.startswith("Root.") else f"Root.{name}"
+    rooted = name if name == "Root" or name.startswith("Root.") else f"Root.{name}"
+    if name != rooted and name in symbols and rooted in symbols:
+        fail("Ambiguous calibration path.", 1)
+    return name if name in symbols else rooted
 
 
-def calibration_keys(project, calibration):
+def calibration_keys(symbols, calibration):
     # Older exporters compare the literal spelling of a baseline name. Resolve
     # the two accepted spellings before measuring coverage on every release.
-    symbols = {node.get("Name") for node in project.findall(".//ComponentStream/List/Component")}
     seen, parameters = set(), set()
     for parent in calibration.iter():
         for entry in parent:
@@ -86,9 +88,7 @@ def calibration_keys(project, calibration):
             if parent.tag not in ("Configuration", "Group"):
                 fail("Unexpected calibration entry.", 1)
             name = entry.get("Name")
-            path = key(name)
-            if path != name and path in symbols and name in symbols:
-                fail("Ambiguous calibration path.", 1)
+            path = key(name, symbols)
             if path in seen:
                 fail("Duplicate calibration path.", 1)
             seen.add(path)
@@ -100,7 +100,7 @@ def calibration_keys(project, calibration):
     return parameters
 
 
-def missing_count(exporter, project, calibration, present):
+def missing_count(exporter, project, calibration, present, symbols):
     command = [exporter, "--format", "json", "--baseline", calibration, project]
     try:
         output = subprocess.check_output(command, stderr=subprocess.DEVNULL)
@@ -112,7 +112,7 @@ def missing_count(exporter, project, calibration, present):
             isinstance(row, dict) and isinstance(row.get("name"), str) and row["name"]
             for row in rows
         ):
-            names = {key(row["name"]) for row in rows}
+            names = {key(row["name"], symbols) for row in rows}
             if len(names) != len(rows):
                 fail("Ambiguous project parameter names.", 1)
             return len(names - present)
@@ -139,9 +139,15 @@ def main():
 
     if args.schema:
         check_schema(args.schema.absolute(), data)
-    present = calibration_keys(root, calibration)
+    project = root if root.tag == "Project" else root.find("Project")
+    symbols = {
+        node.get("Name")
+        for node in project.findall("./ComponentStream/List/Component")
+        + project.findall("./Component")
+    }
+    present = calibration_keys(symbols, calibration)
     count = missing_count(
-        args.exporter, args.project.absolute(), args.calibration.absolute(), present
+        args.exporter, args.project.absolute(), args.calibration.absolute(), present, symbols
     )
     print(f"Missing project parameters: {count}")
     if count and args.require_all:

@@ -36,5 +36,14 @@ with tempfile.TemporaryDirectory() as directory:
     check(entry.replace("</Cell>", "</Cell><Cell/>"), 1)
     check(entry.replace("Demo.Gain", "Demo..Gain"), 1)
     check(entry.replace("Parameter", "Table"), 1, 1)
+    project = Path(directory) / "Project.m1prj"
+    vendor = '<Component Classname="BuiltIn.Parameter" Name="Vendor.C"><Props Type="f32"/></Component>'
+    for body in (vendor, f"<ComponentStream><List>{vendor}</List></ComponentStream>"):
+        project.write_text(f"<Project>{body}</Project>")
+        check(entry.replace("Demo.Gain.Value", "Vendor.C"), 0, 0)
+        check(entry.replace("Demo.Gain.Value", "Root.Vendor.C"), 1, 1)
+    both = vendor + vendor.replace('Vendor.C', 'Root.Vendor.C')
+    project.write_text(f"<Project>{both}</Project>")
+    check(entry.replace("Demo.Gain.Value", "Vendor.C"), 1)
 print("Calibration coverage and private diagnostics passed")
 PY
