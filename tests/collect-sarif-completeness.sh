@@ -150,7 +150,10 @@ sys.exit(status)
             artifact = case / (tool + ".sarif")
             artifact.write_text("old artifact")
             log = case / "calls"
-            env = dict(PATH=str(fakebin) + ":/usr/bin:/bin", RUNNER_TEMP=str(case),
+            (case / ".m1-ci").symlink_to(repo, target_is_directory=True)
+            env = dict(PATH=str(fakebin) + ":" + os.environ["PATH"], RUNNER_TEMP=str(case),
+                       GITHUB_WORKSPACE=str(case), GITHUB_ACTION_PATH=str(repo / ".github/actions/render-sarif"),
+                       GROUP_PROJECTS=str(job=="typecheck").lower(),
                        TMPDIR=os.environ.get("TMPDIR", directory),
                        GITHUB_OUTPUT=str(output), SCRIPTS_PATH="Scripts", CHANGED_ONLY="false",
                        EXCLUDE_DIR="", BASE_SHA="", TOOL=tool, EXTRA_FLAG="", EXTRA_VALUE="",
@@ -159,7 +162,7 @@ sys.exit(status)
                        LINT_BASELINE="", PROJECT_FILE="", FAIL_ON_WARNING="false")
 
             def run(script):
-                return subprocess.run(["/bin/bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+                return subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
                                       cwd=case, env=env, text=True, capture_output=True, timeout=5)
 
             collected = run(collect)
@@ -177,7 +180,8 @@ sys.exit(status)
 
             if outcome == "success" and count != "0":
                 diagnostics = run(body(gate))
-                assert diagnostics.returncode == (123 if diagnostic_status else 0), diagnostics
+                expected_status = 123 if job == "lint" else 1
+                assert diagnostics.returncode == (expected_status if diagnostic_status else 0), diagnostics
             # Each independent SARIF job collects the full tree again, even
             # when the diagnostic job found errors. Its own failures must block.
             output.write_text("")

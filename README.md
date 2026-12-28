@@ -71,6 +71,13 @@ If a `parameters.m1cfg` sits beside your `Project.m1prj`, the
 type checker auto-discovers it, so the type check is parameter-type-aware
 with no extra configuration.
 
+For repositories with several projects, leave `project-file` empty. The
+workflow validates every selected descriptor and runs one type check per
+project, including separate SARIF runs. The nearest `Project.m1prj` owns
+each script. An explicit `project-file` excludes nested projects and
+rejects scripts owned by a different sibling. See the
+[local and matrix examples](docs/cli.md#check-several-projects).
+
 Notable inputs (see [`check.yml`](.github/workflows/check.yml) for the full
 list and current defaults): `fail-on-warning` to also fail on
 warning-severity diagnostics (honoured by every check, `m1-fmt` included),

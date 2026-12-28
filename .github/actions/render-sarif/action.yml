@@ -17,6 +17,10 @@ inputs:
   tool:
     description: "Tool name to run, e.g. m1-lint or m1-typecheck (must be on PATH)."
     required: true
+  group-projects:
+    description: "Render each project in a separate type checker invocation."
+    required: false
+    default: "false"
   extra-flag:
     description: >
       Optional single flag to pass to the tool BEFORE `--format sarif`, e.g.
@@ -41,6 +45,7 @@ runs:
       shell: bash
       env:
         TOOL: ${{ inputs.tool }}
+        GROUP_PROJECTS: ${{ inputs.group-projects }}
         EXTRA_FLAG: ${{ inputs.extra-flag }}
         EXTRA_VALUE: ${{ inputs.extra-value }}
       run: |
@@ -52,6 +57,14 @@ runs:
         rm -f -- "$RUNNER_TEMP/$TOOL.sarif"
         batch_dir=$(mktemp -d "$RUNNER_TEMP/m1-sarif.XXXXXX")
         trap 'rm -rf -- "$batch_dir"' EXIT
+        if [ "${GROUP_PROJECTS:-false}" = true ]; then
+          [ "$TOOL" = m1-typecheck ] || exit 2
+          python3 -I -B "$GITHUB_ACTION_PATH/../../../scripts/project_scope.py" \
+            --workspace "$GITHUB_WORKSPACE" --project "$EXTRA_VALUE" \
+            --list "$RUNNER_TEMP/m1-scripts.nul" --sarif typecheck > "$batch_dir/combined.sarif"
+          mv -- "$batch_dir/combined.sarif" "$RUNNER_TEMP/$TOOL.sarif"
+          exit 0
+        fi
         export batch_dir
         render_batch() {
           local output status=0

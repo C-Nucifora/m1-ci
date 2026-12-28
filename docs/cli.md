@@ -79,6 +79,53 @@ Without a project file, the type checker uses its own discovery rules and
 file but no scripts, it runs validation alone. The command exits 1 if a
 check fails and 2 for invalid arguments or a directory with nothing to check.
 
+### Check several projects
+
+Use Python 3.9 or newer for project discovery, the typecheck hook and
+`m1 check`. From a repository that contains several firmware revisions, run
+
+```sh
+m1 projects firmware
+m1 check --all firmware
+```
+
+The first command prints a JSON object with an `include` list. Each entry
+contains a `scripts-path` and `project-file` relative to the current directory.
+The second command checks every selected script against its nearest project
+and validates all selected descriptors. A failure in one project leaves the
+remaining projects eligible for checking. The hook groups staged scripts
+using the same rule. Project markers and extensions ignore ASCII case.
+
+To show one status per project, use the JSON as a GitHub Actions matrix.
+The discovery step needs a checkout of m1-ci alongside the firmware.
+These steps assume it lives at `.m1-ci` and matches the reusable workflow.
+
+```yaml
+# Inside the discovery job
+outputs:
+  projects: ${{ steps.projects.outputs.matrix }}
+steps:
+  # Check out your firmware and m1-ci here.
+  - id: projects
+    run: echo "matrix=$(.m1-ci/bin/m1 projects firmware)" >> "$GITHUB_OUTPUT"
+```
+
+```yaml
+# Inside the calling job
+needs: discover
+strategy:
+  fail-fast: false
+  matrix: ${{ fromJSON(needs.discover.outputs.projects) }}
+# Use the same pinned check.yml as in your existing workflow.
+with:
+  scripts-path: ${{ matrix.scripts-path }}
+  project-file: ${{ matrix.project-file }}
+```
+
+Type checking keeps all scripts from one project in a single invocation.
+If an operating system rejects the argument list, the check stops with
+a setup error. Shorten the checkout path or use a smaller selection.
+
 ## Test firmware
 
 Suite hooks need Python 3.11 or newer and the pinned evaluator. Try the

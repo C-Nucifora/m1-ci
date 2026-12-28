@@ -31,7 +31,7 @@ on:
         type: string
         default: "."
       project-file:
-        description: "Path to Project.m1prj for symbol-aware type checking. Empty = auto-discover upward from each script."
+        description: "Select one project. An empty value checks each script with its nearest project inside the checkout."
         type: string
         default: ""
       changed-files-only:
@@ -307,6 +307,7 @@ jobs:
           # Prune the m1-ci checkout (this path) so its own broken test fixtures
           # never enter a zero-config (scripts-path ".") consumer's check.
           exclude-dir: .m1-ci
+          project-file: ${{ inputs.project-file }}
 
       - name: Format check (m1-fmt --check)
         if: steps.collect.outputs.count != '0'
@@ -391,6 +392,7 @@ jobs:
           scripts-path: ${{ inputs.scripts-path }}
           changed-only: ${{ inputs.changed-files-only }}
           exclude-dir: .m1-ci
+          project-file: ${{ inputs.project-file }}
 
       - name: Lint (m1-lint)
         if: steps.collect.outputs.count != '0'
@@ -448,10 +450,8 @@ jobs:
           ref: ${{ inputs.m1-ci-ref }}
           path: .m1-ci
 
-      # The project file: the explicit input, or the Project.m1prj m1-typecheck
-      # would itself auto-discover — its unbounded upward walk
-      # (m1_workspace::find_project_file / find_upward), clamped to the caller's
-      # checkout. Empty = skip (script-only repo).
+      # Store filenames outside the workflow output protocol. A filename can
+      # contain whitespace, a newline or text resembling a workflow command.
       - name: Locate Project.m1prj
         id: locate
         env:
@@ -459,60 +459,15 @@ jobs:
           SCRIPTS_PATH: ${{ inputs.scripts-path }}
         run: |
           set -euo pipefail
-          file="$PROJECT_FILE"
-          if [ -z "$file" ]; then
-            # Auto-discover deterministically and within the caller's checkout.
-            ws="$(realpath -m "$GITHUB_WORKSPACE")"
-            # 1. Nearest-first: a Project.m1prj nested UNDER scripts-path (the
-            #    in-repo project root). Sort so a repo with several variants picks
-            #    a stable one, not whatever the filesystem yields first.
-            file="$(find "$SCRIPTS_PATH" -maxdepth 3 -type f -name 'Project.m1prj' -print 2>/dev/null | sort | head -n1 || true)"
-            # 2. Otherwise walk UP from scripts-path through EVERY ancestor,
-            #    nearest first, stopping at the workspace root — matching
-            #    m1-typecheck's find_project (m1_workspace::find_upward), which
-            #    walks the script's ancestors unbounded. A previous one-level-up
-            #    search silently skipped layouts whose Project.m1prj sits several
-            #    directories above scripts-path (typecheck found it; this did
-            #    not). The workspace clamp is the only intentional divergence:
-            #    typecheck walks to the filesystem root, but on a runner
-            #    "$SCRIPTS_PATH/.." reaches /home/runner/work/<repo> — a stray
-            #    Project.m1prj next to the checkout, or a sibling checkout, must
-            #    never be validated as this project's.
-            if [ -z "$file" ]; then
-              dir="$(realpath -m "$SCRIPTS_PATH")"
-              while [ -n "$dir" ]; do
-                # Never look above the workspace root.
-                case "$dir/" in "$ws"/*) : ;; *) break ;; esac
-                if [ -f "$dir/Project.m1prj" ]; then
-                  file="$dir/Project.m1prj"
-                  break
-                fi
-                [ "$dir" = "$ws" ] && break
-                dir="$(dirname "$dir")"
-              done
-            fi
-            # Confine the candidate to the workspace; reject anything above it.
-            if [ -n "$file" ]; then
-              cand="$(realpath -m "$file")"
-              case "$cand/" in
-                "$ws"/*) : ;;
-                *)
-                  echo "Discovered '$file' lies outside the checkout — ignoring."
-                  file="" ;;
-              esac
-            fi
+          python3 -I -B .m1-ci/scripts/project_scope.py --workspace "$GITHUB_WORKSPACE" \
+            --root "$SCRIPTS_PATH" --project "$PROJECT_FILE" --exclude .m1-ci \
+            --list "$RUNNER_TEMP/m1-projects.nul" discover >> "$GITHUB_OUTPUT"
+          if [ ! -s "$RUNNER_TEMP/m1-projects.nul" ]; then
+            echo "No project descriptor found. Skipping structural validation."
           fi
-          if [ -n "$file" ] && [ ! -f "$file" ]; then
-            echo "::error::project-file '$file' does not exist"
-            exit 1
-          fi
-          if [ -z "$file" ]; then
-            echo "No Project.m1prj found — skipping project validation (script-only repo)."
-          fi
-          echo "file=$file" >> "$GITHUB_OUTPUT"
 
       - name: Install m1-project
-        if: steps.locate.outputs.file != ''
+        if: steps.locate.outputs.count != '0'
         uses: ./.m1-ci/.github/actions/install-m1-tool
         with:
           tool: m1-project
@@ -522,30 +477,29 @@ jobs:
           github-token: ${{ github.token }}
 
       - name: Validate (m1-project validate)
-        if: steps.locate.outputs.file != ''
+        if: steps.locate.outputs.count != '0'
         env:
-          PROJECT_FILE: ${{ steps.locate.outputs.file }}
           FAIL_ON_WARNING: ${{ inputs.fail-on-warning }}
         run: |
-          # No `-e`: m1-project exits non-zero on error-level findings; we
-          # surface every finding as an annotation first, then propagate.
-          set +e
           set -uo pipefail
-          m1-project validate --project "$PROJECT_FILE" | tee "$RUNNER_TEMP/m1-project.out"
-          code=${PIPESTATUS[0]}
-          # Findings print as `ERROR <component>: <msg>` / `WARN <component>: <msg>`
-          # — anchor each to the project file as an inline annotation.
-          while IFS= read -r line; do
-            case "$line" in
-              ERROR\ *) echo "::error file=$PROJECT_FILE::${line#ERROR }" ;;
-              WARN\ *) echo "::warning file=$PROJECT_FILE::${line#WARN }" ;;
-            esac
-          done < "$RUNNER_TEMP/m1-project.out"
-          if [ "$code" -ne 0 ]; then exit "$code"; fi
-          if [ "$FAIL_ON_WARNING" = true ] && grep -q '^WARN ' "$RUNNER_TEMP/m1-project.out"; then
-            echo "::error::fail-on-warning: m1-project reported warning-level findings"
-            exit 1
-          fi
+          status=0
+          while IFS= read -r -d '' file; do
+            m1-project validate --project "$file" | tee "$RUNNER_TEMP/m1-project.out" || status=1
+            escaped=${file//'%'/'%25'}
+            escaped=${escaped//$'\r'/'%0D'}
+            escaped=${escaped//$'\n'/'%0A'}
+            escaped=${escaped//:/'%3A'}
+            escaped=${escaped//,/'%2C'}
+            while IFS= read -r line; do
+              case "$line" in
+                ERROR\ *) echo "::error file=$escaped::${line#ERROR }" ;;
+                WARN\ *)
+                  echo "::warning file=$escaped::${line#WARN }"
+                  if [ "$FAIL_ON_WARNING" = true ]; then status=1; fi ;;
+              esac
+            done < "$RUNNER_TEMP/m1-project.out"
+          done < "$RUNNER_TEMP/m1-projects.nul"
+          exit "$status"
 
   typecheck:
     name: Type check (m1-typecheck)
@@ -589,6 +543,7 @@ jobs:
         with:
           scripts-path: ${{ inputs.scripts-path }}
           exclude-dir: .m1-ci
+          project-file: ${{ inputs.project-file }}
 
       - name: Type check (m1-typecheck)
         if: steps.collect.outputs.count != '0'
@@ -602,11 +557,9 @@ jobs:
           # `-e` must not abort the step before that logic runs.
           set +e
           set -uo pipefail
-          proj=()
-          if [ -n "$PROJECT_FILE" ]; then
-            proj=(--project "$PROJECT_FILE")
-          fi
-          xargs -0 -a "$RUNNER_TEMP/m1-scripts.nul" m1-typecheck "${proj[@]}" | tee "$RUNNER_TEMP/m1-typecheck.out"
+          python3 -I -B .m1-ci/scripts/project_scope.py --workspace "$GITHUB_WORKSPACE" \
+            --list "$RUNNER_TEMP/m1-scripts.nul" --project "$PROJECT_FILE" typecheck \
+            | tee "$RUNNER_TEMP/m1-typecheck.out"
           code=${PIPESTATUS[0]}
           if [ "$code" -ne 0 ]; then exit "$code"; fi
           if [ "$FAIL_ON_WARNING" = true ] && grep -q 'warning\[' "$RUNNER_TEMP/m1-typecheck.out"; then
@@ -957,6 +910,7 @@ jobs:
         with:
           scripts-path: ${{ inputs.scripts-path }}
           exclude-dir: .m1-ci
+          project-file: ${{ inputs.project-file }}
 
       - name: Render SARIF (m1-lint --format sarif)
         id: render-sarif-lint
@@ -991,6 +945,7 @@ jobs:
         uses: ./.m1-ci/.github/actions/render-sarif
         with:
           tool: m1-typecheck
+          group-projects: "true"
           extra-flag: ${{ inputs.project-file != '' && '--project' || '' }}
           extra-value: ${{ inputs.project-file }}
 

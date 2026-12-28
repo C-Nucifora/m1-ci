@@ -20,6 +20,8 @@ Usage: m1 COMMAND [ARGS...]
   doctor [TOOL...]               Check cached versions offline
   install [TOOL...]              Install pinned releases into the hook cache
   init [DIR]                     Create m1-tools.toml without overwriting it
+  projects [DIR]                 Print a GitHub Actions project matrix
+  check --all [DIR]              Check each project in the directory
   check [DIR] [--project FILE]   Check scripts and validate Project.m1prj
   check FILE.m1prj               Check the project and scripts beside it
   test regression SUITE.toml     Compare reviewed results
@@ -115,8 +117,10 @@ init_config() (
 check_project() (
   root=""
   project=""
+  all=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --all) all=true ;;
       --project)
         [ -z "$project" ] && [ -n "${2:-}" ] || usage_error "Expected one --project FILE."
         project="$2"
@@ -128,14 +132,16 @@ check_project() (
     esac
     shift
   done
-  if [ -z "$project" ] && [ -f "$root" ] && [[ "$root" == *.m1prj ]]; then
+  if [ "$all" = true ]; then
+    [ -z "$project" ] && [ -d "${root:-.}" ] || usage_error "--all expects a directory."
+  elif [ -z "$project" ] && [ -f "$root" ] && [[ "$root" == *.m1prj ]]; then
     project="$root"
     root=""
   fi
   if [ -n "$project" ]; then
     [ -f "$project" ] || usage_error "Project file not found."
     if [ -z "$root" ]; then root="$(dirname -- "$project")"; fi
-  elif [ -f "${root:-.}/Project.m1prj" ]; then
+  elif [ "$all" != true ] && [ -f "${root:-.}/Project.m1prj" ]; then
     project="${root:-.}/Project.m1prj"
   fi
   [ -d "${root:-.}" ] || usage_error "Script directory not found."
@@ -151,33 +157,44 @@ check_project() (
   # Never batch unrelated projects into a single type check. Collect and
   # inspect the whole selection before any hook can print script contents.
   temp="$(mktemp -d "${TMPDIR:-/tmp}/m1-check.XXXXXXXX")"
-  trap 'rm -f -- "$temp/inputs" "$temp/scripts"; rmdir -- "$temp"' EXIT
+  trap 'rm -f -- "$temp/inputs" "$temp/scripts" "$temp/projects"; rmdir -- "$temp"' EXIT
   scripts="$temp/scripts"
-  find "$root" -type d \( -name .git -o -samefile "$REPO_DIR" \) -prune -o \
-    -type f \( -name '*.m1scr' -o -name 'Project.m1prj' \) -print0 > "$temp/inputs"
+  : > "$temp/projects"
+  find "$root" -type d \( -iname .git -o -samefile "$REPO_DIR" \) -prune -o \
+    -type f \( -iname '*.m1scr' -o -iname 'Project.m1prj' \) -print0 > "$temp/inputs"
   while IFS= read -r -d '' file; do
-    if [[ "$file" == *.m1scr ]]; then
+    if [[ "$file" == *.[mM]1[sS][cC][rR] ]]; then
       printf '%s\0' "$file"
+    elif [ "$all" = true ]; then
+      continue
+    elif [ -z "$project" ] && [ "${file%/*}" = "$root" ]; then
+      project="$file"
     elif [ -z "$project" ] || [ ! "$file" -ef "$project" ]; then
       usage_error "Select one project directory or its Scripts folder and --project FILE."
     fi
   done < "$temp/inputs" > "$scripts"
+  if [ "$all" = true ]; then
+    python3 -I -B "$REPO_DIR/scripts/project_scope.py" --root "$root" --exclude "$REPO_DIR" \
+      --list "$temp/projects" discover > /dev/null
+  fi
 
   status=0
   if [ -s "$scripts" ]; then
     xargs -0 "$HOOKS_DIR/m1-fmt" < "$scripts" || status=1
     xargs -0 "$HOOKS_DIR/m1-lint" < "$scripts" || status=1
-    if [ -n "$project" ]; then
-      xargs -0 "$HOOKS_DIR/m1-typecheck" --project "$project" < "$scripts" || status=1
-    else
-      xargs -0 "$HOOKS_DIR/m1-typecheck" < "$scripts" || status=1
-    fi
-  elif [ -z "$project" ]; then
+    checker="$(ensure_tool m1-typecheck)"
+    python3 -I -B "$REPO_DIR/scripts/project_scope.py" --binary "$checker" \
+      --list "$scripts" --project "$project" typecheck || status=1
+  elif [ -z "$project" ] && [ ! -s "$temp/projects" ]; then
     usage_error "No .m1scr files or Project.m1prj found."
   else
     echo "No .m1scr files found. Checking the project only." >&2
   fi
-  if [ -n "$project" ]; then
+  if [ "$all" = true ]; then
+    while IFS= read -r -d '' file; do
+      "$HOOKS_DIR/m1-project-validate" "$file" || status=1
+    done < "$temp/projects"
+  elif [ -n "$project" ]; then
     "$HOOKS_DIR/m1-project-validate" "$project" || status=1
   else
     echo "No Project.m1prj in the script directory. Use --project FILE to validate one." >&2
@@ -250,6 +267,9 @@ selected_tool=""
 case "$command_name" in
   help|-h|--help) usage; exit 0 ;;
   version|-V|--version) printf 'm1-ci %s\n' "$(<"$checkout/VERSION")"; exit 0 ;;
+  projects)
+    [ "$#" -le 1 ] || usage_error "Expected one project directory."
+    exec python3 -I -B "$checkout/scripts/project_scope.py" --root "${1:-.}" --exclude "$checkout" matrix ;;
   simulate) selected_tool=m1-eval ;;
   release) exec python3 -I -B "$checkout/scripts/firmware-release.py" "$@" ;;
   can|project|fmt|lint|typecheck) selected_tool="m1-$command_name" ;;

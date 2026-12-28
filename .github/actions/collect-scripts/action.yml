@@ -12,6 +12,10 @@ inputs:
   scripts-path:
     description: "Directory searched recursively for .m1scr scripts."
     required: true
+  project-file:
+    description: "Select one project and prune nested projects under it."
+    required: false
+    default: ""
   changed-only:
     description: >
       On pull_request events, restrict the list to .m1scr files changed vs the
@@ -44,6 +48,7 @@ runs:
       shell: bash
       env:
         SCRIPTS_PATH: ${{ inputs.scripts-path }}
+        FOCUSED_PROJECT: ${{ inputs.project-file }}
         CHANGED_ONLY: ${{ inputs.changed-only }}
         EXCLUDE_DIR: ${{ inputs.exclude-dir }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -71,7 +76,11 @@ runs:
             *) prune=(-path "$sp/$rel" -prune -o) ;;
           esac
         fi
-        find "$sp" "${prune[@]}" -type f -name '*.m1scr' -print0 > "$scripts_list"
+        find "$sp" "${prune[@]}" -type d -iname .git -prune -o -type f -iname '*.m1scr' -print0 > "$scripts_list"
+        if [ -n "${FOCUSED_PROJECT:-}" ]; then
+          python3 -I -B "$GITHUB_ACTION_PATH/../../../scripts/project_scope.py" \
+            --workspace "$GITHUB_WORKSPACE" --project "$FOCUSED_PROJECT" --list "$scripts_list" filter
+        fi
         # changed-only (#22): on a PR, intersect with the files changed vs the
         # base. Any failure (shallow clone, missing base) keeps the full list —
         # never silently check less than asked without a reason on the log.
