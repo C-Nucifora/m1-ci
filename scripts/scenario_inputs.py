@@ -5,7 +5,7 @@ from collections import Counter
 from functools import cache
 from xml.etree import ElementTree
 
-from eval_common import Invalid, require
+from eval_common import Invalid, read_json, require
 
 
 @cache
@@ -19,6 +19,25 @@ def capabilities(binary):
     )
     require(result.returncode == 0, "could not identify tool capabilities")
     return set(result.stdout.split())
+
+
+@cache
+def features(binary):
+    if b"--capabilities" not in capabilities(binary):
+        return set()
+    result = subprocess.run(
+        [binary, "--capabilities"], stdin=subprocess.DEVNULL, capture_output=True, check=False
+    )
+    require(result.returncode == 0, "could not query evaluator features")
+    report = read_json(result.stdout)
+    require(
+        isinstance(report, dict)
+        and report.get("version") == 1
+        and isinstance(report.get("features"), list)
+        and all(isinstance(key, str) for key in report["features"]),
+        "unknown evaluator feature list",
+    )
+    return set(report["features"])
 
 
 def scenario_bindings(scenario):
@@ -69,6 +88,32 @@ def legacy_targets(project, bindings, details):
 
 
 def evaluator_options(args, project, scenario):
+    require(
+        scenario.keys()
+        <= {
+            "mode",
+            "target",
+            "duration_s",
+            "base_rate_hz",
+            "initial_state",
+            "inputs",
+            "overrides",
+            "io",
+            "serial",
+            "can",
+            "allow_default_inputs",
+            "simulation",
+        },
+        "unknown scenario field",
+    )
+    if "simulation" in scenario:
+        settings = scenario["simulation"]
+        require(
+            isinstance(settings, dict)
+            and settings
+            and all(f"simulation.{key}" in features(args.eval_bin) for key in settings),
+            "the selected evaluator cannot verify these simulation settings",
+        )
     bindings = list(scenario_bindings(scenario))
     flags = capabilities(args.eval_bin)
     options = []

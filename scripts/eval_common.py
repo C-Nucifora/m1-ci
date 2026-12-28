@@ -117,7 +117,8 @@ def tick_count(duration, rate):
     return count
 
 
-def evaluate(args, paths, scenario, *, modified=None):
+def evaluate(args, paths, scenario, *, modified=None, coverage=None, isolated=False):
+    from project_inputs import isolate
     from scenario_inputs import check_bindings, evaluator_options
 
     options, bindings = evaluator_options(
@@ -125,12 +126,16 @@ def evaluate(args, paths, scenario, *, modified=None):
     )
     with tempfile.TemporaryDirectory() as directory:
         trace = Path(directory) / "trace.json"
+        if not isolated and "--strict-inputs" not in options:
+            paths = isolate(paths, Path(directory) / "project")
         if modified is not None:
             # Keep the source scenario intact. Only the evaluator reads this copy.
             scenario = Path(directory) / "scenario.json"
             scenario.write_text(json.dumps(modified, allow_nan=False), encoding="utf-8")
             paths = {**paths, "scenario": scenario}
         command = [args.eval_bin, *options]
+        if coverage is not None:
+            command.extend(["--execution-coverage", coverage])
         for key in ("project", "scenario", "config"):
             if key in paths:
                 command.extend([f"--{key}", paths[key]])

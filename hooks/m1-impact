@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Review the two revisions using the toolchain pinned by this checkout.
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+project="$(ensure_tool m1-project)"
+visualiser="$(ensure_tool m1-visualiser)"
+evaluator="$(ensure_tool m1-eval)"
+exec python3 -I -B "$REPO_DIR/scripts/check-impact.py" --project-bin "$project" \
+  --visualiser-bin "$visualiser" --eval-bin "$evaluator" "$@"

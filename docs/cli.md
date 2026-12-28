@@ -19,8 +19,8 @@ m1 check tests/fixture
 
 ## Install and inspect tools
 
-`m1 install` installs all six tools. To select a subset, pass any of
-`fmt`, `lint`, `typecheck`, `project`, `can` and `eval`. Full names such as
+`m1 install` installs the full toolchain. To select a subset, pass any of
+`fmt`, `lint`, `typecheck`, `project`, `can`, `eval` and `visualiser`. Full names such as
 `m1-eval` also work. Commands that run a tool install it on first use.
 
 The hooks download release assets with curl and check build provenance
@@ -133,6 +133,7 @@ synthetic suites from the m1-ci checkout.
 
 ```sh
 m1 install eval
+m1 test impact examples/impact/review.toml
 m1 test regression examples/regression/suite.toml
 m1 test scenario examples/scenarios/suite.toml
 m1 test can examples/virtual-can/suite.toml
@@ -146,6 +147,11 @@ See the [regression](../examples/regression/README.md),
 `can` and `virtual-can` select the same hook. Add `--details` locally to
 see values and diagnostics. For regression only, `--record` writes new
 reference files for review. Choose unused filenames before recording.
+
+The [impact review](../examples/impact/README.md) accepts `--report FILE.json`
+and `--markdown FILE.md` to save private results. If the review names a
+regression suite, run `m1 test regression SUITE.toml --impact FILE.json`
+to run the affected cases first. Every case still runs.
 
 The [CAN traffic suite](../examples/can-load/README.md) also uses `m1-can`.
 Add `--fail-on-warning` to enforce warning thresholds or `--report FILE.json`

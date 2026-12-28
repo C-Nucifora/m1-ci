@@ -69,7 +69,10 @@ def remember_failure(args, error):
 
 
 def write_new(path, data):
-    text = json.dumps(data, allow_nan=False, indent=2) + "\n"
+    write_text(path, json.dumps(data, allow_nan=False, indent=2) + "\n")
+
+
+def write_text(path, text):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:

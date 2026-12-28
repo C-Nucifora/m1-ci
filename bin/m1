@@ -24,6 +24,7 @@ Usage: m1 COMMAND [ARGS...]
   check --all [DIR]              Check each project in the directory
   check [DIR] [--project FILE]   Check scripts and validate Project.m1prj
   check FILE.m1prj               Check the project and scripts beside it
+  test impact REVIEW.toml        Review firmware and calibration changes
   test regression SUITE.toml     Compare reviewed results
   test scenario SUITE.toml       Check timed responses and faults
   test can SUITE.toml            Check virtual CAN frames and samples
@@ -36,7 +37,7 @@ Usage: m1 COMMAND [ARGS...]
                                  Pass arguments to the pinned tool
   --version                      Show the m1-ci version
 
-Tools: fmt, lint, typecheck, project, can, eval. Omit TOOL to select all.
+Tools: fmt, lint, typecheck, project, can, eval, visualiser. Omit TOOL to select all.
 Use --details with regression, scenario or can, and --record with regression.
 Add --failure-file FILE [--workspace DIR] to save a local replay.
 See docs/cli.md for examples. Help and doctor never install tools.
@@ -63,13 +64,13 @@ manage_tools() {
   local action="$1" name tool version bin status=0
   shift
   if [ "$#" -eq 0 ]; then
-    set -- fmt lint typecheck project can eval
+    set -- fmt lint typecheck project can eval visualiser
   fi
   # Reject the whole request before installing anything.
   for name in "$@"; do
     case "${name#m1-}" in
-      fmt|lint|typecheck|project|can|eval) ;;
-      *) usage_error "Expected fmt, lint, typecheck, project, can or eval." ;;
+      fmt|lint|typecheck|project|can|eval|visualiser) ;;
+      *) usage_error "Expected fmt, lint, typecheck, project, can, eval or visualiser." ;;
     esac
   done
 
@@ -205,12 +206,13 @@ check_project() (
 run_suite() {
   local kind="${1:-}" hook arg suite="" value_for=""
   case "$kind" in
+    impact) hook=m1-impact ;;
     regression) hook=m1-regression ;;
     scenario) hook=m1-scenario ;;
     can|virtual-can) hook=m1-can-simulate ;;
     can-load) hook=m1-can-load ;;
     conformance) hook=m1-conformance ;;
-    *) usage_error "Expected a regression, scenario, can, can-load or conformance suite." ;;
+    *) usage_error "Expected an impact, regression, scenario, can, can-load or conformance file." ;;
   esac
   shift
   # The underlying Python runners also accept --eval-bin. Keep that choice
@@ -222,13 +224,21 @@ run_suite() {
       continue
     fi
     case "$arg" in
-      --report|--fail-on-warning)
-        [ "$kind" = can-load ] || usage_error "This option requires can-load."
-        if [ "$arg" = --report ]; then value_for="$arg"; fi ;;
-      --failure-file|--workspace)
-        [ "$kind" != conformance ] && [ "$kind" != can-load ] || usage_error "Replay needs a regression, scenario or CAN test."
+      --fail-on-warning)
+        [ "$kind" = can-load ] || usage_error "This option requires can-load." ;;
+      --report)
+        [ "$kind" = can-load ] || [ "$kind" = impact ] || usage_error "Reports need can-load or impact."
         value_for="$arg" ;;
-      --details) [ "$kind" != conformance ] || usage_error "Conformance takes only SUITE.toml." ;;
+      --markdown)
+        [ "$kind" = impact ] || usage_error "Markdown requires impact."
+        value_for="$arg" ;;
+      --impact)
+        [ "$kind" = regression ] || usage_error "Only regression accepts a priority report."
+        value_for="$arg" ;;
+      --failure-file|--workspace)
+        [ "$kind" != conformance ] && [ "$kind" != can-load ] && [ "$kind" != impact ] || usage_error "Replay needs a regression, scenario or CAN test."
+        value_for="$arg" ;;
+      --details) [ "$kind" != conformance ] && [ "$kind" != impact ] || usage_error "This check does not accept --details." ;;
       --record) [ "$kind" = regression ] || usage_error "Only regression supports --record." ;;
       -*) usage_error "Unknown test option." ;;
       *)

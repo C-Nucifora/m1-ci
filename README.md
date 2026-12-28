@@ -51,6 +51,7 @@ instead of revealing failures one at a time:
 | DBC export check (opt-in, `run-can-export-check`) | `m1-can export --check` | a committed `.dbc` export has gone stale against its `.m1dbc` source (no-op when `m1-tools.toml` has no `[dbc]` section) |
 | [Virtual CAN](#virtual-can) (opt-in, `can-suite`) | `m1-eval` | a case cannot run, or the observed frames, timing or channel samples differ from the suite |
 | [CAN traffic budgets](#can-traffic-budgets) (opt-in, `can-load-suite`) | `m1-can` and `m1-eval` | a schedule is incomplete, traffic exceeds a bus budget or transmissions miss their intervals |
+| [Firmware impact](#firmware-impact) (opt-in, `impact-file`) | `m1-project`, `m1-visualiser` and `m1-eval` | a changed output exceeds a limit, a selected policy fails or a comparison cannot run |
 | [Simulation regression](#simulation-regression) (opt-in, `regression-suite`) | `m1-eval` | a run differs from its reviewed reference or the check cannot reproduce the inputs |
 | [M1 Sim conformance](#m1-sim-conformance) (opt-in, `conformance-suite`) | `m1-eval` | a fixture lacks M1 Sim provenance or a capture fails verification |
 | [Firmware release manifest](#firmware-release-manifest) (opt-in, `release-file`) | `m1 release verify` | the listed files, metadata or tool pins differ from the reviewed manifest |
@@ -167,6 +168,22 @@ doesn't upload trace files. Keep project data and scenarios in your own
 repository. Use `--details` only for local debugging since it prints values
 and evaluator diagnostics. See the [suite guide](examples/virtual-can/README.md)
 for the file format and exit codes.
+
+## Firmware impact
+
+Set `impact-file` to a [review TOML](examples/impact/review.toml) in your
+checkout. The job traces changed parameters, table cells and scripts to
+the functions and channels they can affect. Add a scenario to measure
+the first changed tick and the largest difference on each channel.
+CI prints counts and review categories. Names, values and raw traces
+stay on the runner.
+
+```sh
+m1 test impact examples/impact/review.toml
+```
+
+See the [impact guide](examples/impact/README.md) for private reports,
+range checks, decision coverage and regression ordering.
 
 ## Simulation regression
 
@@ -414,6 +431,7 @@ repos:
 | `m1-project-validate` | `m1-project validate --project` | `Project.m1prj` |
 | `m1-can-export-check` | `m1-can export --check` | `*.m1dbc`, `*.dbc`, `m1-tools.toml` |
 | `m1-can-simulate` | Runs the suite in `args` with `m1-eval` | Every commit when enabled, including deletions |
+| `m1-impact` | Reviews the comparison in `args` and enforces its policies | Every commit when enabled, including deletions |
 | `m1-regression` | Compares the suite in `args` with reviewed samples and optional CAN traffic | Every commit when enabled, including deletions |
 | `m1-scenario` | Tests timed responses, simulated faults and CAN transmit periods | Every commit when enabled, including deletions |
 | `m1-conformance` | Checks each capture in the supplied suite | Every commit when enabled, including deletions |

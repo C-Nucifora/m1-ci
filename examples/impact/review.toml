@@ -1,0 +1,12 @@
+# Compare two calibrations with identical scripts and identical scenario inputs.
+project = "../regression/Project.m1prj"
+base_config = "approved.m1cfg"
+config = "candidate.m1cfg"
+scenario = "scenario.toml"
+regression_suite = "../regression/suite.toml"
+
+[[limit]]
+channel = "Root.Controller.Output"
+min = 0
+max = 40
+max_abs_delta = 5

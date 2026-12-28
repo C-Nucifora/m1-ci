@@ -1,0 +1,45 @@
+"""Give tools with recursive discovery a private snapshot of one project's inputs."""
+
+import shutil
+
+from eval_common import require
+
+
+def inputs(directory, *, excluded=None):
+    pending = [directory]
+    while pending:
+        folder = pending.pop()
+        entries = sorted(folder.iterdir())
+        if folder != directory and any(
+            item.name.lower() == "project.m1prj" and not item.is_symlink() and item.is_file()
+            for item in entries
+        ):
+            continue
+        for entry in entries:
+            if entry == excluded or entry.name.lower() == ".git":
+                continue
+            require(not entry.is_symlink(), "linked project inputs are not supported")
+            if entry.is_dir():
+                pending.append(entry)
+            elif entry.suffix.lower() in {".m1scr", ".m1dbc"}:
+                require(entry.is_file(), "invalid project source")
+                yield entry
+
+
+def isolate(paths, destination):
+    destination.mkdir()
+    scoped = paths.copy()
+    folder = paths["project"].parent
+    for key in ("project", "config"):
+        if key in paths:
+            source = paths[key]
+            target = destination / source.name
+            require(not target.exists(), "conflicting project input filenames")
+            shutil.copyfile(source, target)
+            scoped[key] = target
+    for source in inputs(folder, excluded=destination):
+        target = destination / source.relative_to(folder)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        require(not target.exists(), "conflicting project source paths")
+        shutil.copyfile(source, target)
+    return scoped

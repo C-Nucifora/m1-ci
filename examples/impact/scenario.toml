@@ -1,0 +1,3 @@
+mode = "whole-project"
+duration_s = 0.05
+base_rate_hz = 100.0

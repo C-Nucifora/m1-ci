@@ -244,6 +244,35 @@ def check_case(case, paths, args):
     compare_results(expected, actual, args)
 
 
+def case_order(args, cases):
+    order = list(enumerate(cases, 1))
+    if args.impact is None:
+        return order
+    require(not args.record, "cannot prioritize while recording references")
+    report = read_json(args.impact.read_bytes())
+    require(
+        report.get("version") == 1 and report.get("kind") == "impact",
+        "expected a firmware impact report",
+    )
+    plan = report["regression"]
+    require(
+        plan["suite_sha256"] == hashlib.sha256(args.suite.read_bytes()).hexdigest()
+        and plan["total"] == len(cases),
+        "impact report belongs to a different suite",
+    )
+    priority = plan["priority"]
+    require(
+        isinstance(priority, list)
+        and all(type(index) is int and 1 <= index <= len(cases) for index in priority)
+        and len(priority) == len(set(priority)),
+        "invalid regression priorities",
+    )
+    first = set(priority)
+    # Preserve original numbers for references and replays. No priority file,
+    # including a stale or incomplete one, may suppress a test.
+    return sorted(order, key=lambda entry: entry[0] not in first)
+
+
 def main():
     parser = Parser(prog="check-regression.py", description=__doc__, allow_abbrev=False)
     parser.add_argument("suite", type=Path, help="TOML file with one or more [[case]] tables")
@@ -254,6 +283,9 @@ def main():
     parser.add_argument(
         "--record", action="store_true", help="create new references locally for review"
     )
+    parser.add_argument(
+        "--impact", type=Path, help="run priority cases first from a local impact report"
+    )
     add_replay_options(parser)
     args = parser.parse_args()
     if args.record and any(os.environ.get(key) for key in ("CI", "GITHUB_ACTIONS", "PRE_COMMIT")):
@@ -262,13 +294,22 @@ def main():
     try:
         prepare_replay(args)
         root, cases = load_suite(args.suite)
-    except (OSError, ValueError, RuntimeError, Invalid) as error:
+        ordered = case_order(args, cases)
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        Invalid,
+    ) as error:
         print(f"Invalid regression suite ({error})" if args.details else "Invalid regression suite")
         return 2
 
     status = 0
     candidates = {}
-    for index, case in enumerate(cases, 1):
+    for index, case in ordered:
         label = f"- Regression case {index}"
         try:
             paths = case_paths(root, case, args.record)

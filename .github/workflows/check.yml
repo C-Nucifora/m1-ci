@@ -77,6 +77,10 @@ on:
         description: "m1-eval release for virtual CAN, regression, conformance and scenario suites."
         type: string
         default: "v0.6.2"
+      visualiser-version:
+        description: "m1-visualiser release for firmware impact reports."
+        type: string
+        default: "v0.1.9"
       tools-version:
         description: "Master override (advanced). Empty (default) uses the pinned per-tool versions above. Set to 'latest' to track the newest release of every tool; a single tag forces every tool (they are independently versioned, so a shared tag may not exist for all)."
         type: string
@@ -143,6 +147,10 @@ on:
         description: >
           Optional classic CAN load suite. Check individual bus schedules,
           simulated traffic, transmit intervals and buffer pressure.
+        type: string
+        default: ""
+      impact-file:
+        description: "Optional TOML specifying the firmware revisions, replay and impact policies."
         type: string
         default: ""
       regression-suite:
@@ -681,6 +689,40 @@ jobs:
             | tee -a "$GITHUB_STEP_SUMMARY" \
             | awk '/^Invalid CAN load|^- CAN load case [0-9]+ (failed|could not)/ {print "::error::" $0; next}
                    /warnings=[1-9]/ {print "::warning::" $0; next} 1'
+
+  impact:
+    name: Firmware impact
+    if: inputs.impact-file != ''
+    runs-on: ubuntu-latest
+    permissions: *read-only
+    steps:
+      - *checkout-project
+      - *checkout-ci
+      - *install-eval
+      - name: Install m1-project
+        uses: ./.m1-ci/.github/actions/install-m1-tool
+        with:
+          tool: m1-project
+          version: ${{ inputs.project-version }}
+          tools-version: ${{ inputs.tools-version }}
+          repo: nedlane/m1-project
+          github-token: ${{ github.token }}
+      - name: Install m1-visualiser
+        uses: ./.m1-ci/.github/actions/install-m1-tool
+        with:
+          tool: m1-visualiser
+          version: ${{ inputs.visualiser-version }}
+          tools-version: ${{ inputs.tools-version }}
+          github-token: ${{ github.token }}
+      - name: Review dependencies, changed outputs and limits
+        shell: bash
+        working-directory: project
+        env:
+          IMPACT_FILE: ${{ inputs.impact-file }}
+        run: |
+          set -euo pipefail
+          python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/check-impact.py" -- "$IMPACT_FILE" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
   regression:
     name: Simulation regression (m1-eval)
