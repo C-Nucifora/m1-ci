@@ -32,7 +32,7 @@ jobs:
       # the tools this m1-ci tag pins (kept in step with tools.env by the
       # ci-ref-pin CI job); uncomment one only to deviate from that pin:
       # fmt-version: v0.18.3
-      # lint-version: v0.24.2
+      # lint-version: v0.24.3
       # typecheck-version: v0.52.0
       # project-version: v0.16.0
       # can-version: v0.2.6
