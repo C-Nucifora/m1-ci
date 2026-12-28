@@ -119,6 +119,13 @@
   language: script
   always_run: true
   pass_filenames: false
+- id: m1-can-load
+  name: CAN traffic budgets
+  description: Check a CAN load suite against per-bus budgets. Pass the suite path in args.
+  entry: hooks/m1-can-load
+  language: script
+  always_run: true
+  pass_filenames: false
 - id: m1-can-budget
   name: CAN receive budgets
   description: Check the project's target and bus budgets. Pass --project and --budget in args.

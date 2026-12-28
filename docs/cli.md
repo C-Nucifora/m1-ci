@@ -90,6 +90,7 @@ m1 test regression examples/regression/suite.toml
 m1 test scenario examples/scenarios/suite.toml
 m1 test can examples/virtual-can/suite.toml
 m1 test virtual-can examples/virtual-can-dbc/suite.toml
+m1 test can-load examples/can-load/suite.toml
 ```
 
 See the [regression](../examples/regression/README.md),
@@ -98,6 +99,10 @@ See the [regression](../examples/regression/README.md),
 `can` and `virtual-can` select the same hook. Add `--details` locally to
 see values and diagnostics. For regression only, `--record` writes new
 reference files for review. Choose unused filenames before recording.
+
+The [CAN traffic suite](../examples/can-load/README.md) also uses `m1-can`.
+Add `--fail-on-warning` to enforce warning thresholds or `--report FILE.json`
+to write a new private load report.
 
 To compare against M1 Sim, point the conformance hook at your own suite.
 

@@ -25,6 +25,7 @@ Usage: m1 COMMAND [ARGS...]
   test regression SUITE.toml     Compare reviewed results
   test scenario SUITE.toml       Check timed responses and faults
   test can SUITE.toml            Check virtual CAN frames and samples
+  test can-load SUITE.toml       Check scheduled and simulated CAN load
   test conformance SUITE.toml    Require an M1 Sim capture for each case
   release build RELEASE.toml     Create a local manifest for review
   release verify RELEASE.toml    Check the reviewed manifest and files
@@ -190,8 +191,9 @@ run_suite() {
     regression) hook=m1-regression ;;
     scenario) hook=m1-scenario ;;
     can|virtual-can) hook=m1-can-simulate ;;
+    can-load) hook=m1-can-load ;;
     conformance) hook=m1-conformance ;;
-    *) usage_error "Expected a regression, scenario, can or conformance suite." ;;
+    *) usage_error "Expected a regression, scenario, can, can-load or conformance suite." ;;
   esac
   shift
   # The underlying Python runners also accept --eval-bin. Keep that choice
@@ -203,8 +205,11 @@ run_suite() {
       continue
     fi
     case "$arg" in
+      --report|--fail-on-warning)
+        [ "$kind" = can-load ] || usage_error "This option requires can-load."
+        if [ "$arg" = --report ]; then value_for="$arg"; fi ;;
       --failure-file|--workspace)
-        [ "$kind" != conformance ] || usage_error "Conformance takes only SUITE.toml."
+        [ "$kind" != conformance ] && [ "$kind" != can-load ] || usage_error "Replay needs a regression, scenario or CAN test."
         value_for="$arg" ;;
       --details) [ "$kind" != conformance ] || usage_error "Conformance takes only SUITE.toml." ;;
       --record) [ "$kind" = regression ] || usage_error "Only regression supports --record." ;;

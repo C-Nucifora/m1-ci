@@ -50,6 +50,7 @@ instead of revealing failures one at a time:
 | Project validation | `m1-project validate` | an error-level structural finding in `Project.m1prj` (skips silently when no project file exists) |
 | DBC export check (opt-in, `run-can-export-check`) | `m1-can export --check` | a committed `.dbc` export has gone stale against its `.m1dbc` source (no-op when `m1-tools.toml` has no `[dbc]` section) |
 | [Virtual CAN](#virtual-can) (opt-in, `can-suite`) | `m1-eval` | a case cannot run, or the observed frames, timing or channel samples differ from the suite |
+| [CAN traffic budgets](#can-traffic-budgets) (opt-in, `can-load-suite`) | `m1-can` and `m1-eval` | a schedule is incomplete, traffic exceeds a bus budget or transmissions miss their intervals |
 | [Simulation regression](#simulation-regression) (opt-in, `regression-suite`) | `m1-eval` | a run differs from its reviewed reference or the check cannot reproduce the inputs |
 | [M1 Sim conformance](#m1-sim-conformance) (opt-in, `conformance-suite`) | `m1-eval` | a fixture lacks M1 Sim provenance or a capture fails verification |
 | [Firmware release manifest](#firmware-release-manifest) (opt-in, `release-file`) | `m1 release verify` | the listed files, metadata or tool pins differ from the reviewed manifest |
@@ -316,6 +317,25 @@ explains how to count first, set a budget and handle unknown buses. The
 default report shows counts and thresholds. Use `--details` locally for
 target names, bus numbers and source locations.
 
+## CAN traffic budgets
+
+Use a traffic suite to check what fits on each bus. The
+[synthetic thermometer](examples/can-load/README.md) schedules a request and
+reply at 100 Hz and compares the plan with a simulation.
+
+```sh
+./bin/m1 test can-load examples/can-load/suite.toml
+```
+
+```yaml
+with:
+  can-load-suite: checks/can/suite.toml
+```
+
+Set your own thresholds for scheduled load, simulated averages, bursts,
+transmit timing, queueing and buffered receive drops. CI prints counts.
+Use `--report local.json` for a private breakdown by bus and message.
+
 ## Calibration coverage
 
 Supply both paths to check a calibration against a specific project. This
@@ -371,6 +391,8 @@ repos:
       #   args: [releases/candidate/release.toml]
       # - id: m1-can-interface
       #   args: [--project, Project.m1prj, --interface, checks/can/interface.toml]
+      # - id: m1-can-load
+      #   args: [checks/can/suite.toml]
       # - id: m1-can-budget
       #   args: [--project, Project.m1prj, --budget, checks/can/budget.toml]
       # - id: m1-calibration-check
@@ -390,6 +412,7 @@ repos:
 | `m1-conformance` | Checks each capture in the supplied suite | Every commit when enabled, including deletions |
 | `m1-release-verify` | Verifies the local release manifest and listed files | Every commit when enabled, including deletions |
 | `m1-can-interface` | Compares DBC frames and signals with the reviewed manifest in `args` | Every commit when enabled, including deletions |
+| `m1-can-load` | Checks scheduled and simulated traffic in the suite in `args` | Every commit when enabled, including deletions |
 | `m1-can-budget` | Checks the project and budget in `args` | Every commit when enabled, including deletions |
 | `m1-calibration-check` | Checks the project and calibration in `args` | Every commit when enabled, including deletions |
 

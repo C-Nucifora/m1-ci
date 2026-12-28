@@ -269,6 +269,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/scenarios.sh
+      - name: Check bus utilisation, simulated bursts and incomplete schedules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./bin/m1 test can-load examples/can-load/suite.toml
+          . ./hooks/lib.sh
+          python3 -I -B tests/can-load.py --can-bin "$(ensure_tool m1-can)" --eval-bin "$(ensure_tool m1-eval)"
       - name: Check private failure replays and reject misspelled inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -348,6 +355,7 @@ jobs:
       # inside tests/fixture-dbc.
       run-can-export-check: true
       can-suite: examples/virtual-can/suite.toml
+      can-load-suite: examples/can-load/suite.toml
       regression-suite: examples/regression/suite.toml
       scenario-suite: examples/scenarios/suite.toml
       can-budget: examples/can-inventory/budget.toml

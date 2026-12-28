@@ -1,0 +1,7 @@
+[[buses]]
+bus = 0
+bitrate_bps = 500_000
+
+[messages]
+"Bench.Reading" = { rate_hz = 100 }
+"Bench.Report" = { rate_hz = 100 }

@@ -17,7 +17,7 @@ def capabilities(binary):
         stderr=subprocess.DEVNULL,
         check=False,
     )
-    require(result.returncode == 0, "could not identify m1-eval capabilities")
+    require(result.returncode == 0, "could not identify tool capabilities")
     return set(result.stdout.split())
 
 

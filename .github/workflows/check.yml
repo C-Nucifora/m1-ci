@@ -139,6 +139,12 @@ on:
           and transmitted frames in order, plus any declared channel samples.
         type: string
         default: ""
+      can-load-suite:
+        description: >
+          Optional classic CAN load suite. Check individual bus schedules,
+          simulated traffic, transmit intervals and buffer pressure.
+        type: string
+        default: ""
       regression-suite:
         description: >
           Optional TOML suite in the caller's checkout. Run the current M1
@@ -627,7 +633,8 @@ jobs:
           ref: ${{ inputs.m1-ci-ref }}
           path: .m1-ci
 
-      - name: Install m1-can
+      - &install-can
+        name: Install m1-can
         uses: ./.m1-ci/.github/actions/install-m1-tool
         with:
           tool: m1-can
@@ -696,6 +703,31 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/check-can.py" -- "$CAN_SUITE" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  can-load:
+    name: CAN traffic budgets
+    if: inputs.can-load-suite != ''
+    runs-on: ubuntu-latest
+    permissions: *read-only
+    steps:
+      - *checkout-project
+      - *checkout-ci
+      - *install-can
+      - *install-eval
+      - name: Check scheduled and simulated bus traffic
+        shell: bash
+        working-directory: project
+        env:
+          SUITE: ${{ inputs.can-load-suite }}
+          FAIL_ON_WARNING: ${{ inputs.fail-on-warning }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$FAIL_ON_WARNING" = true ]; then args+=(--fail-on-warning); fi
+          python3 -I -B "$GITHUB_WORKSPACE/.m1-ci/scripts/check-can-load.py" "${args[@]}" -- "$SUITE" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            | awk '/^Invalid CAN load|^- CAN load case [0-9]+ (failed|could not)/ {print "::error::" $0; next}
+                   /warnings=[1-9]/ {print "::warning::" $0; next} 1'
 
   regression:
     name: Simulation regression (m1-eval)

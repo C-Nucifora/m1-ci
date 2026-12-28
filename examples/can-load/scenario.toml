@@ -1,0 +1,15 @@
+mode = "whole-project"
+duration_s = 0.02
+base_rate_hz = 100.0
+
+[[can.rx]]
+time_s = 0.0
+bus = 0
+id = 0x451
+bytes = [0x7D]
+
+[[can.rx]]
+time_s = 0.01
+bus = 0
+id = 0x451
+bytes = [0x80]
