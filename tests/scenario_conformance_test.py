@@ -130,7 +130,7 @@ class ConformanceTests(unittest.TestCase):
         self.document["simulation"] = {"sensors": [], "buses": []}
         self.write_fixture()
         with (
-            patch.object(runner, "features", return_value={"simulation.buses"}) as features,
+            patch("scenario_inputs.features", return_value={"simulation.buses"}) as features,
             patch.object(runner.subprocess, "run") as evaluate,
         ):
             self.assertIn("simulation settings", self.run_suite()[1])

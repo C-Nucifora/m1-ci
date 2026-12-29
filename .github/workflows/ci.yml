@@ -303,6 +303,7 @@ jobs:
           set -euo pipefail
           ./bin/m1 doctor fmt lint typecheck project eval
           ./bin/m1 check tests/fixture
+          ./tests/check-owner.sh
           cp -R tests/fixture "$RUNNER_TEMP/Mixed case"
           mv "$RUNNER_TEMP/Mixed case/Project.m1prj" "$RUNNER_TEMP/Mixed case/PROJECT.M1PRJ"
           ./bin/m1 check "$RUNNER_TEMP/Mixed case/PROJECT.M1PRJ"

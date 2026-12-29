@@ -67,7 +67,9 @@ the script directory. This keeps captures and other revisions out of the
 diagnostics for your working project.
 
 Pass a project file to search its parent directory. To check a specific
-script tree against that project, supply both paths.
+script tree against that project, supply both paths. If a script belongs
+to a different project, the command stops before running any checks, even
+when the other project file sits above the selected directory.
 
 ```sh
 m1 check "Revision 2/Project.m1prj"

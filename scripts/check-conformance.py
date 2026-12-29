@@ -13,7 +13,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_common import Invalid, Parser, load_scenario, load_suite, require
 from project_inputs import inputs
-from scenario_inputs import features
+from scenario_inputs import check_simulation
 
 
 def relative_path(name):
@@ -163,14 +163,7 @@ def run_case(args, root, case, seen, label):
     kind = fixture["provenance"]["kind"]
     if args.synthetic:
         require(kind == "synthetic", "the demonstration requires synthetic fixtures")
-    if "simulation" in fixture:
-        settings = fixture["simulation"]
-        require(
-            isinstance(settings, dict)
-            and settings
-            and all(f"simulation.{key}" in features(args.eval_bin) for key in settings),
-            "the selected evaluator cannot verify these simulation settings",
-        )
+    check_simulation(args.eval_bin, fixture)
 
     with tempfile.TemporaryDirectory(prefix="m1-conformance-") as directory:
         staged = stage_fixture(

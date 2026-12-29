@@ -32,12 +32,46 @@ def features(binary):
     report = read_json(result.stdout)
     require(
         isinstance(report, dict)
-        and report.get("version") == 1
+        and type(report.get("version")) is int
+        and report["version"] == 1
         and isinstance(report.get("features"), list)
         and all(isinstance(key, str) for key in report["features"]),
         "unknown evaluator feature list",
     )
     return set(report["features"])
+
+
+def check_scenario(binary, scenario):
+    require(
+        scenario.keys()
+        <= {
+            "mode",
+            "target",
+            "duration_s",
+            "base_rate_hz",
+            "initial_state",
+            "inputs",
+            "overrides",
+            "io",
+            "serial",
+            "can",
+            "allow_default_inputs",
+            "simulation",
+        },
+        "unknown scenario field",
+    )
+    check_simulation(binary, scenario)
+
+
+def check_simulation(binary, scenario):
+    if "simulation" in scenario:
+        settings = scenario["simulation"]
+        require(
+            isinstance(settings, dict)
+            and settings
+            and all(f"simulation.{key}" in features(binary) for key in settings),
+            "the selected evaluator cannot verify these simulation settings",
+        )
 
 
 def scenario_bindings(scenario):
@@ -98,32 +132,7 @@ def legacy_targets(project, bindings, details):
 
 
 def evaluator_options(args, project, scenario):
-    require(
-        scenario.keys()
-        <= {
-            "mode",
-            "target",
-            "duration_s",
-            "base_rate_hz",
-            "initial_state",
-            "inputs",
-            "overrides",
-            "io",
-            "serial",
-            "can",
-            "allow_default_inputs",
-            "simulation",
-        },
-        "unknown scenario field",
-    )
-    if "simulation" in scenario:
-        settings = scenario["simulation"]
-        require(
-            isinstance(settings, dict)
-            and settings
-            and all(f"simulation.{key}" in features(args.eval_bin) for key in settings),
-            "the selected evaluator cannot verify these simulation settings",
-        )
+    check_scenario(args.eval_bin, scenario)
     bindings = list(scenario_bindings(scenario))
     flags = capabilities(args.eval_bin)
     options = []

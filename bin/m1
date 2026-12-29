@@ -118,6 +118,24 @@ init_config() (
   echo "Created $file"
 )
 
+# A selected Scripts directory may sit below the marker that owns it.
+# The enclosing find cannot see that marker. Check before starting any hook.
+check_script_owner() {
+  local directory="${1%/*}" project="$2" marker matched=false
+  while :; do
+    for marker in "$directory"/[Pp][Rr][Oo][Jj][Ee][Cc][Tt].[Mm]1[Pp][Rr][Jj]; do
+      if [ -f "$marker" ] && [ ! -L "$marker" ]; then
+        if [ "${project%/*}" != "$directory" ] || [ ! "$project" -ef "$marker" ]; then
+          usage_error "A script belongs to another project. Check --project and the script directory."
+        fi
+        matched=true
+      fi
+    done
+    if [ "$matched" = true ] || [ -z "$directory" ]; then return 0; fi
+    directory="${directory%/*}"
+  done
+}
+
 check_project() (
   root=""
   project=""
@@ -163,11 +181,16 @@ check_project() (
   temp="$(mktemp -d "${TMPDIR:-/tmp}/m1-check.XXXXXXXX")"
   trap 'rm -f -- "$temp/inputs" "$temp/scripts" "$temp/projects"; rmdir -- "$temp"' EXIT
   scripts="$temp/scripts"
+  checked_dir=""
   : > "$temp/projects"
   find "$root" -type d \( -iname .git -o -samefile "$REPO_DIR" \) -prune -o \
     -type f \( -iname '*.m1scr' -o -iname 'Project.m1prj' \) -print0 > "$temp/inputs"
   while IFS= read -r -d '' file; do
     if [[ "$file" == *.[mM]1[sS][cC][rR] ]]; then
+      if [ -n "$project" ] && [ "$checked_dir" != "${file%/*}" ]; then
+        check_script_owner "$file" "$project"
+        checked_dir="${file%/*}"
+      fi
       printf '%s\0' "$file"
     elif [ "$all" = true ]; then
       continue
