@@ -1,0 +1,10 @@
+VERSION "Synthetic bench controller"
+
+NS_ :
+
+BS_:
+
+BU_: Controller Logger
+
+BO_ 816 BenchStatus: 1 Controller
+ SG_ Output : 0|8@1+ (1,0) [0|100] "%" Logger

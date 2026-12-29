@@ -28,6 +28,14 @@ jobs:
 
 A ready-to-copy version lives in [`examples/check.yml`](examples/check.yml).
 
+### Run the same checks locally
+
+Add this checkout's `bin` directory to your `PATH`. From your firmware
+project, run `m1 install` to cache the pinned tools and `m1 doctor` to
+check their versions offline. Then run `m1 check --project Project.m1prj`.
+The [command guide](docs/cli.md) covers setup, supported platforms and
+individual checks. The command is available in this revision of m1-ci.
+
 ## What it runs
 
 Each check is its **own job**, so they run in parallel and report
@@ -43,6 +51,8 @@ instead of revealing failures one at a time:
 | DBC export check (opt-in, `run-can-export-check`) | `m1-can export --check` | a committed `.dbc` export has gone stale against its `.m1dbc` source (no-op when `m1-tools.toml` has no `[dbc]` section) |
 | [Virtual CAN](#virtual-can) (opt-in, `can-suite`) | `m1-eval` | a case cannot run, or the observed frames, timing or channel samples differ from the suite |
 | [Simulation regression](#simulation-regression) (opt-in, `regression-suite`) | `m1-eval` | a run differs from its reviewed reference or the check cannot reproduce the inputs |
+| [M1 Sim conformance](#m1-sim-conformance) (opt-in, `conformance-suite`) | `m1-eval` | a fixture lacks M1 Sim provenance or a capture fails verification |
+| [Firmware release manifest](#firmware-release-manifest) (opt-in, `release-file`) | `m1 release verify` | the listed files, metadata or tool pins differ from the reviewed manifest |
 | [Timed responses and faults](#timed-responses-and-faults) (opt-in, `scenario-suite`) | `m1-eval` | an output misses a deadline, a trigger never occurs, a fault changes no input or a CAN transmission misses its schedule |
 | [CAN interface compatibility](#can-interface-compatibility) (opt-in, `can-interface`) | Bundled CAN inventory | a DBC frame or signal differs from the reviewed interface, or the checker cannot establish the layout |
 | [CAN receive budgets](#can-receive-budgets) (opt-in, `can-budget`) | Bundled CAN inventory | a source count exceeds its limit, the target has no budget or the checker cannot establish a required count |
@@ -204,6 +214,51 @@ The [scenario guide](examples/scenarios/README.md) covers response deadlines,
 hold times, periodic CAN traffic and the five ways to change simulated inputs.
 The job runs each case offline and reports failed rules by number.
 
+## M1 Sim conformance
+
+Use `conformance-suite` for an authorised set of reference captures.
+The job runs each fixture separately. Every case must declare M1 Sim
+provenance and pass the evaluator's input and numerical checks. A reviewer
+must still confirm the origin of the values. Keep restricted captures on
+authorised machines and use the local hook if CI cannot access them.
+
+```yaml
+with:
+  scripts-path: firmware/Scripts
+  project-file: firmware/Project.m1prj
+  conformance-suite: checks/conformance/suite.toml
+  sarif-upload: false
+```
+
+Keep the capture directory separate from the script directory. Format
+diffs, diagnostic messages and code scanning can expose source and paths.
+The workflow checks for overlap before running these jobs. For a capture
+check alone, disable `run-fmt`, `run-lint`, `run-typecheck` and
+`run-project-validate`.
+
+The [capture guide](examples/conformance/README.md) includes a synthetic
+example for testing the runner. The gate rejects that example. For projects
+with CAN databases, include their SHA-256 hashes in the suite. The gate
+checks every `.m1dbc` file before replay.
+
+## Firmware release manifest
+
+List the firmware, calibration, DBCs or test evidence in a release TOML.
+Run `m1 release build releases/candidate/release.toml` locally, then review
+the new `manifest.json` beside it. The job verifies the approved manifest
+without creating, replacing or publishing any files.
+
+```yaml
+with:
+  release-file: releases/candidate/release.toml
+```
+
+The manifest records the tool versions in this checkout's `tools.env`.
+Workflow overrides do not change those pins. Use the same m1-ci revision
+for both steps. Protect the approved manifest independently. Matching
+digests establish file identity. They cannot identify the builder or prove
+that a test passed. See the [release example](examples/firmware-release/README.md).
+
 ## CAN interface compatibility
 
 Catch a changed CAN identifier, bit layout or conversion factor before
@@ -310,6 +365,10 @@ repos:
       #   args: [checks/regression/suite.toml]
       # - id: m1-scenario
       #   args: [checks/scenarios/suite.toml]
+      # - id: m1-conformance
+      #   args: [checks/conformance/suite.toml]
+      # - id: m1-release-verify
+      #   args: [releases/candidate/release.toml]
       # - id: m1-can-interface
       #   args: [--project, Project.m1prj, --interface, checks/can/interface.toml]
       # - id: m1-can-budget
@@ -328,6 +387,8 @@ repos:
 | `m1-can-simulate` | Runs the suite in `args` with `m1-eval` | Every commit when enabled, including deletions |
 | `m1-regression` | Compares the suite in `args` with reviewed samples and optional CAN traffic | Every commit when enabled, including deletions |
 | `m1-scenario` | Tests timed responses, simulated faults and CAN transmit periods | Every commit when enabled, including deletions |
+| `m1-conformance` | Checks each capture in the supplied suite | Every commit when enabled, including deletions |
+| `m1-release-verify` | Verifies the local release manifest and listed files | Every commit when enabled, including deletions |
 | `m1-can-interface` | Compares DBC frames and signals with the reviewed manifest in `args` | Every commit when enabled, including deletions |
 | `m1-can-budget` | Checks the project and budget in `args` | Every commit when enabled, including deletions |
 | `m1-calibration-check` | Checks the project and calibration in `args` | Every commit when enabled, including deletions |
@@ -343,20 +404,19 @@ section — or that has no `m1-tools.toml` at all — is a **clean no-op**, so t
 hook is safe to enable everywhere, including in repos that ship no CAN
 databases.
 
-Hooks download the pinned prebuilt binaries once (cached under
-`~/.cache/m1-ci`); hosts without a prebuilt binary build from source at the
-same pinned tag, as does CI when a release asset is unavailable.
-If the evaluator binary needs a newer glibc than your system provides,
-the installer also builds the pinned tag locally. This requires Cargo and
-a C toolchain.
+Hooks cache prebuilt binaries in `~/.cache/m1-ci/bin`. The installer
+checks the tool name and version on cache hits, downloads and source builds.
+If a cached binary reports the wrong version, move it out of the cache and
+run `m1 install` again. If a release has no binary for your platform or a
+Linux evaluator needs a newer glibc, the installer builds the pinned tag
+with Cargo and a C compiler.
 
-Downloaded binaries are **verified before first use**: with an authenticated
-[GitHub CLI](https://cli.github.com) the hook checks the release asset's
-GitHub build provenance (`gh attestation verify`); without one the download
-is refused with remediation steps. Set `M1_CI_ALLOW_UNVERIFIED=1` to accept
-an unverified download explicitly (loudly warned) — e.g. on an air-gapped
-mirror you trust. The source-build fallback is unaffected (it builds the
-pinned tag from source rather than executing a downloaded artifact).
+The hook checks release downloads with `gh attestation verify`. Authenticate
+the [GitHub CLI](https://cli.github.com) before installing tools. A missing
+attestation on an older release produces a warning. A failed verification
+stops the install. Without an authenticated CLI the hook refuses downloads
+unless you explicitly set `M1_CI_ALLOW_UNVERIFIED=1`. That option prints a
+warning and skips the provenance check. Use it only for a trusted source.
 
 ## Releasing
 

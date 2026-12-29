@@ -61,9 +61,11 @@ runs:
           # the mutable 'latest' (which then bypasses the cache).
           version=$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null || echo latest)
         fi
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-        echo "repo=$repo" >> "$GITHUB_OUTPUT"
-        echo "cacheable=$([ "$version" = latest ] && echo false || echo true)" >> "$GITHUB_OUTPUT"
+        {
+          echo "version=$version"
+          echo "repo=$repo"
+          echo "cacheable=$([ "$version" = latest ] && echo false || echo true)"
+        } >> "$GITHUB_OUTPUT"
 
     # A pinned release asset is immutable: cache the (already verified) binary
     # by repo+tool+version+target so the common path skips the download AND the
@@ -87,6 +89,8 @@ runs:
         CACHE_HIT: ${{ steps.bincache.outputs.cache-hit }}
       run: |
         set -euo pipefail
+        # shellcheck source=hooks/lib.sh
+        source "$GITHUB_ACTION_PATH/../../../hooks/lib.sh"
         mkdir -p "$HOME/.local/bin"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         target=x86_64-unknown-linux-gnu
@@ -97,65 +101,70 @@ runs:
         dest="$HOME/.local/bin/$tool"
         cached="$HOME/.m1-tool-cache/$tool/$tool"
         echo "::group::Install $tool ($version)"
-        if [ "$CACHE_HIT" = "true" ] && [ -f "$cached" ]; then
-          # Caches can span runner images with different glibc versions.
-          if [ "$tool" = m1-eval ] && ! "$cached" --version >/dev/null 2>&1; then
-            echo "Cached $tool cannot start on this runner. Building $version from source."
-            echo "need-source=true" >> "$GITHUB_OUTPUT"
-          else
-            install -m 0755 "$cached" "$dest"
-            echo "Installed $tool $version from the binary cache."
-            echo "need-source=false" >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "repo=$repo" >> "$GITHUB_OUTPUT"
-          echo "::endgroup::"
-          exit 0
-        fi
-        rm -f "$RUNNER_TEMP/$asset"
-        downloaded=true
-        if [ "$version" = latest ]; then
-          gh release download --repo "$repo" --pattern "$asset" \
-            --dir "$RUNNER_TEMP" --clobber 2>/dev/null || downloaded=false
-        else
-          gh release download "$version" --repo "$repo" --pattern "$asset" \
-            --dir "$RUNNER_TEMP" --clobber 2>/dev/null || downloaded=false
-        fi
+        binary=""
         need_source=false
-        if [ "$downloaded" = true ] && [ -f "$RUNNER_TEMP/$asset" ]; then
-          # Verify GitHub-native build provenance before trusting the binary
-          # we are about to chmod +x and run on the caller's source (#7).
-          # Classify the failure (#48): a release that predates attestation
-          # has none ("no attestations found") — warn and proceed. Anything
-          # else from an authenticated gh (tampered asset, wrong repo, bad
-          # predicate) FAILS CLOSED instead of running the binary anyway.
-          if out=$(gh attestation verify "$RUNNER_TEMP/$asset" --repo "$repo" 2>&1); then
-            echo "Verified build provenance for $tool $version."
-          elif grep -qiE 'no attestations found|HTTP 404|Not Found' <<<"$out"; then
-            echo "::warning::no build provenance for $tool $version (release predates attestation); proceeding."
-          else
-            echo "::error::build-provenance verification FAILED for $tool $version — refusing to run the binary."
-            printf '%s\n' "$out"
-            exit 1
-          fi
-          install -m 0755 "$RUNNER_TEMP/$asset" "$dest"
-          if [ "$tool" = m1-eval ] && ! "$dest" --version >/dev/null 2>&1; then
-            rm -f "$dest"
-            echo "$tool cannot start on this runner. Building $version from source."
-            need_source=true
-          else
-            mkdir -p "$HOME/.m1-tool-cache/$tool"
-            install -m 0755 "$RUNNER_TEMP/$asset" "$cached"
-            echo "Installed $tool $version from a release binary."
-          fi
+        if [ "$CACHE_HIT" = "true" ] && [ -f "$cached" ]; then
+          binary="$cached"
         else
           rm -f "$RUNNER_TEMP/$asset"
-          echo "No release asset for $tool ($version); building from source."
-          need_source=true
+          downloaded=true
+          if [ "$version" = latest ]; then
+            gh release download --repo "$repo" --pattern "$asset" \
+              --dir "$RUNNER_TEMP" --clobber 2>/dev/null || downloaded=false
+          else
+            gh release download "$version" --repo "$repo" --pattern "$asset" \
+              --dir "$RUNNER_TEMP" --clobber 2>/dev/null || downloaded=false
+          fi
+          if [ "$downloaded" = true ] && [ -f "$RUNNER_TEMP/$asset" ]; then
+            # Verify GitHub-native build provenance before trusting the binary
+            # we are about to chmod +x and run on the caller's source (#7).
+            # Classify the failure (#48): a release that predates attestation
+            # has none ("no attestations found") — warn and proceed. Anything
+            # else from an authenticated gh (tampered asset, wrong repo, bad
+            # predicate) FAILS CLOSED instead of running the binary anyway.
+            if out=$(gh attestation verify "$RUNNER_TEMP/$asset" --repo "$repo" 2>&1); then
+              echo "Verified build provenance for $tool $version."
+            elif grep -qiE 'no attestations found|HTTP 404|Not Found' <<<"$out"; then
+              echo "::warning::no build provenance for $tool $version (release predates attestation); proceeding."
+            else
+              echo "::error::build-provenance verification FAILED for $tool $version — refusing to run the binary."
+              printf '%s\n' "$out"
+              exit 1
+            fi
+            chmod +x "$RUNNER_TEMP/$asset"
+            binary="$RUNNER_TEMP/$asset"
+          else
+            rm -f "$RUNNER_TEMP/$asset"
+            echo "No release asset for $tool ($version); building from source."
+            need_source=true
+          fi
         fi
-        echo "need-source=$need_source" >> "$GITHUB_OUTPUT"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
-        echo "repo=$repo" >> "$GITHUB_OUTPUT"
+        if [ -n "$binary" ]; then
+          probe=0
+          check_tool_version "$binary" "$tool" "$version" || probe=$?
+          if [ "$probe" -eq 2 ]; then
+            # Caches can span runner images with different glibc versions.
+            echo "$tool cannot start on this runner. Building $version from source."
+            need_source=true
+          elif [ "$probe" -ne 0 ]; then
+            echo "::error::$tool failed its version check (expected $version)."
+            exit 1
+          else
+            install -m 0755 "$binary" "$dest"
+            if [ "$binary" = "$cached" ]; then
+              echo "Installed $tool $version from the binary cache."
+            else
+              mkdir -p "$HOME/.m1-tool-cache/$tool"
+              install -m 0755 "$binary" "$cached"
+              echo "Installed $tool $version from a release binary."
+            fi
+          fi
+        fi
+        {
+          echo "need-source=$need_source"
+          echo "version=$version"
+          echo "repo=$repo"
+        } >> "$GITHUB_OUTPUT"
         echo "::endgroup::"
 
     # Source-fallback path only (#24): cache the Cargo registry + git DBs so a
@@ -177,6 +186,11 @@ runs:
         BUILD_REPO: ${{ steps.prebuilt.outputs.repo }}
       run: |
         set -euo pipefail
+        # shellcheck source=hooks/lib.sh
+        source "$GITHUB_ACTION_PATH/../../../hooks/lib.sh"
+        # Check the build before placing it on PATH.
+        build_root="$(mktemp -d "$RUNNER_TEMP/m1-install.XXXXXXXX")"
+        trap 'rm -rf "$build_root"' EXIT
         # --locked (#23): build exactly the dependency set the tag's Cargo.lock
         # pins, instead of whatever resolves freshest at run time.
         targets=("$TOOL")
@@ -184,8 +198,12 @@ runs:
           targets=(--bin "$TOOL" "$PACKAGE")
         fi
         if [ "$BUILD_VERSION" = latest ]; then
-          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --root "$HOME/.local" "${targets[@]}"
+          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --root "$build_root" "${targets[@]}"
         else
-          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --tag "$BUILD_VERSION" --root "$HOME/.local" "${targets[@]}"
+          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --tag "$BUILD_VERSION" --root "$build_root" "${targets[@]}"
         fi
-        "$HOME/.local/bin/$TOOL" --help >/dev/null 2>&1 || true
+        if ! check_tool_version "$build_root/bin/$TOOL" "$TOOL" "$BUILD_VERSION"; then
+          echo "::error::Source build of $TOOL failed its version check (expected $BUILD_VERSION)."
+          exit 1
+        fi
+        install -m 0755 "$build_root/bin/$TOOL" "$HOME/.local/bin/$TOOL"

@@ -1,0 +1,3 @@
+# Exercise the runner with --synthetic. The M1 Sim gate must reject this suite.
+[[case]]
+fixture = "synthetic.toml"

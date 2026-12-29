@@ -1,0 +1,2 @@
+Synthetic bench controller image for manifest checks only.
+This file contains no executable firmware.

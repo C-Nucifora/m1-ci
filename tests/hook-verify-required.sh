@@ -31,6 +31,10 @@ trap 'rm -rf "$tmp"' EXIT
 
 # --- stubs ------------------------------------------------------------------
 mkdir -p "$tmp/bin"
+# Log every invocation, including version probes, to check the order.
+export PROBE_LOG="$tmp/probes"
+export FMT_PIN
+FMT_PIN="$(sed -n 's/^M1_FMT_VERSION=v//p' "$repo_root/tools.env")"
 # curl: "download" succeeds, writing a dummy binary to the -o target.
 cat > "$tmp/bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -41,12 +45,18 @@ for a in "$@"; do
   prev="$a"
 done
 [ -n "$out" ] || exit 2
-printf '#!/bin/sh\necho fake-tool\n' > "$out"
+cat > "$out" <<'TOOL'
+#!/bin/sh
+echo "$*" >> "$PROBE_LOG"
+echo "m1-fmt ${REPORTED_VERSION:-$FMT_PIN}"
+TOOL
 EOF
 chmod +x "$tmp/bin/curl"
-# gh: present but unauthenticated — every invocation fails.
+# gh is unauthenticated unless the case supplies a verification result.
 cat > "$tmp/bin/gh" <<'EOF'
 #!/usr/bin/env bash
+if [ "${GH_MODE:-}" = verified ]; then exit 0; fi
+if [ "${GH_MODE:-}" = invalid ] && [ "$1" = auth ]; then exit 0; fi
 exit 1
 EOF
 chmod +x "$tmp/bin/gh"
@@ -70,15 +80,33 @@ status=$?
 set -e
 [ "$status" -ne 0 ] \
   || fail "ensure_tool must refuse an unverifiable download (exit 0, output: $out)"
-echo "$out" | grep -qi "verif" \
+grep -qi "verif" <<<"$out" \
   || fail "refusal must explain the verification requirement, got: $out"
-echo "$out" | grep -q "M1_CI_ALLOW_UNVERIFIED" \
+grep -q "M1_CI_ALLOW_UNVERIFIED" <<<"$out" \
   || fail "refusal must name the M1_CI_ALLOW_UNVERIFIED escape hatch, got: $out"
 # Nothing executable may be left in the cache.
 if compgen -G "$tmp/cache/m1-fmt-*" > /dev/null; then
   fail "no cached binary may remain after a refused download"
 fi
+[ ! -e "$PROBE_LOG" ] || fail "unverified binary ran before refusal"
 echo "ok: unverifiable download is refused with a remedial message"
+
+if GH_MODE=invalid M1_CI_ALLOW_UNVERIFIED=1 bash "$driver" > "$tmp/log" 2>&1; then
+  fail "an invalid attestation must fail even with the unverified-download override"
+fi
+[ ! -e "$PROBE_LOG" ] || fail "binary with invalid attestation ran before refusal"
+echo "ok: invalid attestation blocks version probes"
+
+if GH_MODE=verified REPORTED_VERSION=9.9.9 bash "$driver" > "$tmp/log" 2>&1; then
+  fail "a verified download with the wrong version must be refused"
+fi
+grep -q 'failed its version check' "$tmp/log" || fail "missing version diagnostic"
+[ "$(cat "$PROBE_LOG")" = --version ] || fail "unexpected invocation of wrong version"
+if compgen -G "$tmp/cache/m1-fmt-*" > /dev/null; then
+  fail "a different version entered the cache"
+fi
+rm -f "$PROBE_LOG"
+echo "ok: wrong version rejected after verification"
 
 # --- 2. explicit escape hatch: proceeds, loudly ------------------------------
 set +e
@@ -87,11 +115,12 @@ status=$?
 set -e
 [ "$status" -eq 0 ] \
   || fail "M1_CI_ALLOW_UNVERIFIED=1 must allow the download through, got: $out"
-echo "$out" | grep -qi "unverified" \
+grep -qi "unverified" <<<"$out" \
   || fail "the escape hatch must warn loudly about the unverified binary, got: $out"
 # The cached tool is the faked download.
 path="$(echo "$out" | tail -n1)"
 [ -x "$path" ] || fail "escape-hatch run must print the cached executable path, got: $path"
+[ "$(cat "$PROBE_LOG")" = --version ] || fail "the override skipped the version check"
 echo "ok: M1_CI_ALLOW_UNVERIFIED=1 proceeds with a loud warning"
 
 echo "PASS: hook-verify-required"

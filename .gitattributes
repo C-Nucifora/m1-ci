@@ -5,3 +5,14 @@
 # (core.autocrlf), which is not what the fixture is fixing.
 tests/fixture-dbc/src/*.m1dbc -text
 tests/fixture-dbc/dbc/*.dbc -text
+# Keep the example scenario, capture and artifact digests portable.
+examples/regression/scenario.toml text eol=lf
+examples/virtual-can/scenario.toml text eol=lf
+examples/firmware-release/** text eol=lf
+examples/conformance/project/* text eol=lf
+
+# Git Bash needs a Unix shebang and pins without trailing carriage returns.
+bin/m1 text eol=lf
+hooks/* text eol=lf
+tools.env text eol=lf
+VERSION text eol=lf

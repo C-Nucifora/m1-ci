@@ -22,9 +22,11 @@ status while the sensor is offline.
 | 60 ms | First fresh sample | Keep the flag clear. |
 | 70 ms | Second fresh sample | Set the flag again. |
 
-The last case freezes the [bench controller](../regression/README.md)
+The third case freezes the [bench controller](../regression/README.md)
 request for two samples. The output must follow the original request
-again when the fault ends. These thresholds belong to the examples.
+again when the fault ends. The fourth case removes four frames. The
+counter must stay at three on the fourth miss and the sensor must stay
+invalid until it has received two fresh samples. These thresholds belong to the examples.
 Choose timing and recovery rules for the device you are testing.
 
 ## Write a suite

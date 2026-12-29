@@ -28,15 +28,19 @@ trap 'rm -rf "$tmp"' EXIT
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-# ensure_tool resolves $CACHE_DIR/m1-can-<version> from tools.env and returns it
-# immediately when executable — so planting the stub there avoids the network.
+# Match the hook's cache key and the pinned tool's version output.
 version="$(grep -E '^M1_CAN_VERSION=' "$repo_root/tools.env" | head -n1 | cut -d= -f2)"
 [ -n "$version" ] || fail "M1_CAN_VERSION missing from tools.env"
 
 export M1_CI_CACHE="$tmp/cache"
 mkdir -p "$M1_CI_CACHE"
+export M1_CAN_STUB_VERSION="${version#v}"
 cat > "$M1_CI_CACHE/m1-can-$version" <<'STUB'
 #!/usr/bin/env bash
+if [ "$1" = --version ]; then
+  echo "m1-can $M1_CAN_STUB_VERSION"
+  exit 0
+fi
 # Stub m1-can: emits the canned report the test selected.
 cat "$M1_CAN_STUB_JSON"
 STUB
@@ -55,31 +59,31 @@ run_case() { # <name> <json> <expected exit>
 
 # --- no overlaps ------------------------------------------------------------
 out="$(run_case none '{"total_messages":70,"id_overlaps":[]}' 0)"
-printf '%s' "$out" | grep -q "CAN ids OK" || fail "clean run should report OK: $out"
+grep -q "CAN ids OK" <<<"$out" || fail "clean run should report OK: $out"
 echo "ok: no overlaps -> pass"
 
 # --- different-bus: legitimate reuse ---------------------------------------
 out="$(run_case diffbus '{"total_messages":70,"id_overlaps":[{"can_id":112,"can_id_hex":"0x70","verdict":"different-bus","depends_on_calibration":false,"messages":[{"path":"A.Msg","module":"A","bus":"0","direction":"TX"},{"path":"B.Msg","module":"B","bus":"2","direction":"RX"}]}]}' 0)"
-printf '%s' "$out" | grep -q "different buses" || fail "different-bus should be noted as legitimate: $out"
+grep -q "different buses" <<<"$out" || fail "different-bus should be noted as legitimate: $out"
 echo "ok: different-bus -> pass, reported as legitimate"
 
 # --- same-bus: a real clash -------------------------------------------------
 out="$(run_case samebus '{"total_messages":70,"id_overlaps":[{"can_id":356,"can_id_hex":"0x164","verdict":"same-bus","bus":"2","depends_on_calibration":false,"messages":[{"path":"S.AIRSPEED","module":"S","bus":"2","direction":"RX"},{"path":"S.ALTITUDE","module":"S","bus":"2","direction":"RX"}]}]}' 1)"
-printf '%s' "$out" | grep -q "0x164" || fail "clash must name the identifier: $out"
-printf '%s' "$out" | grep -q "S.AIRSPEED" || fail "clash must name both messages: $out"
-printf '%s' "$out" | grep -q "S.ALTITUDE" || fail "clash must name both messages: $out"
+grep -q "0x164" <<<"$out" || fail "clash must name the identifier: $out"
+grep -q "S.AIRSPEED" <<<"$out" || fail "clash must name both messages: $out"
+grep -q "S.ALTITUDE" <<<"$out" || fail "clash must name both messages: $out"
 echo "ok: same-bus -> fail, both messages named"
 
 # --- unknown: reported, not failed, and never rendered as "None" ------------
 out="$(run_case unknown '{"total_messages":70,"id_overlaps":[{"can_id":112,"can_id_hex":"0x70","verdict":"unknown","depends_on_calibration":false,"messages":[{"path":"A.Msg","module":"A","bus":"0","direction":"TX"},{"path":"B.Msg","module":"B","direction":"RX"}]}]}' 0)"
-printf '%s' "$out" | grep -qi "none" && fail "an unresolved bus must not render as \"None\": $out"
-printf '%s' "$out" | grep -q "unresolved" || fail "an unresolved bus must be stated explicitly: $out"
-printf '%s' "$out" | grep -q "WARN" || fail "unknown overlaps must be reported: $out"
+grep -qi "none" <<<"$out" && fail "an unresolved bus must not render as \"None\": $out"
+grep -q "unresolved" <<<"$out" || fail "an unresolved bus must be stated explicitly: $out"
+grep -q "WARN" <<<"$out" || fail "unknown overlaps must be reported: $out"
 echo "ok: unknown -> pass, reported, no \"None\""
 
 # --- calibration-dependent verdicts are flagged -----------------------------
 out="$(run_case calib '{"total_messages":70,"id_overlaps":[{"can_id":356,"can_id_hex":"0x164","verdict":"same-bus","bus":"2","depends_on_calibration":true,"messages":[{"path":"S.A","module":"S","bus":"2","direction":"RX"},{"path":"S.B","module":"S","bus":"2","direction":"RX"}]}]}' 1)"
-printf '%s' "$out" | grep -q "retune" || fail "calibration-dependent verdicts must say so: $out"
+grep -q "retune" <<<"$out" || fail "calibration-dependent verdicts must say so: $out"
 echo "ok: depends_on_calibration surfaced"
 
 echo "PASS: can-overlap-verdicts"

@@ -77,3 +77,31 @@ hold_ms = 20
 [[case.assertion]]
 when = "Root.Controller.Request == 8"
 expect = "Root.Controller.Output == 4"
+
+[[case]]
+name = "Miss counter saturates during a longer outage"
+project = "Project.m1prj"
+scenario = "sensor.toml"
+
+[[case.fault]]
+kind = "can_drop"
+bus = 0
+id = 0x231
+start_ms = 30
+end_ms = 70
+
+[[case.assertion]]
+when = "Root.Sensor.Missed == 3"
+expect = "Root.Sensor.Missed == 3"
+hold_ms = 10
+
+[[case.assertion]]
+when = "Root.Sensor.Missed == 3"
+expect = "Root.Sensor.Valid == false"
+hold_ms = 20
+
+[[case.assertion]]
+when = "Root.Sensor.Missed == 3"
+expect = "Root.Sensor.Valid == true"
+within_ms = 30
+hold_ms = 10

@@ -1,0 +1,2 @@
+// Move halfway from the previous output to the current input.
+Output = Output + (Input - Output) * 0.5;

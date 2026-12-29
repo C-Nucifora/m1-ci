@@ -1,0 +1,61 @@
+# Hand-calculated runner check. No simulator capture.
+schema_version = 1
+name = "synthetic half step"
+calculation_rate_hz = 100.0
+
+[project]
+root = "project"
+project = "Project.m1prj"
+
+[[project.files]]
+path = "Project.m1prj"
+sha256 = "5c5ef2b6852c00f8e2ad58e7e17552a27956f47d9db5f81ea4230a046b28f5ba"
+
+[[project.files]]
+path = "Half Step.m1scr"
+sha256 = "4b54abae153134b33afa54f3151343e1d025a7570b04085dec6d1fb9b931b107"
+
+[provenance]
+kind = "synthetic"
+source = "Hand calculation for the synthetic filter in this directory"
+procedure = "Take the midpoint of the previous output and the current input at each tick."
+
+[run]
+mode = "function"
+target = "Root.Filter.Update"
+
+[[initial_state]]
+channel = "Root.Filter.Output"
+value = { type = "floating-point", value = "0" }
+
+[[steps]]
+time_s = 0.0
+
+[[steps.inputs]]
+channel = "Root.Filter.Input"
+value = { type = "floating-point", value = "12" }
+
+[[steps.expected]]
+channel = "Root.Filter.Output"
+value = { type = "floating-point", value = "6" }
+tolerance = { type = "floating-point", absolute = "0" }
+
+[[steps]]
+time_s = 0.01
+
+[[steps.expected]]
+channel = "Root.Filter.Output"
+value = { type = "floating-point", value = "9" }
+tolerance = { type = "floating-point", absolute = "0" }
+
+[[steps]]
+time_s = 0.02
+
+[[steps.inputs]]
+channel = "Root.Filter.Input"
+value = { type = "floating-point", value = "-1" }
+
+[[steps.expected]]
+channel = "Root.Filter.Output"
+value = { type = "floating-point", value = "4" }
+tolerance = { type = "floating-point", absolute = "0" }

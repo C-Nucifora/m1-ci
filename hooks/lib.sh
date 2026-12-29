@@ -5,7 +5,7 @@
 # versions live in ../tools.env (the single source of truth).
 #
 # The tool binary is downloaded once from the tool repo's public GitHub release
-# (no `gh` / auth needed — a plain HTTPS download of a public asset) and cached
+# (the default verification step needs an authenticated GitHub CLI) and cached
 # under $M1_CI_CACHE (default ~/.cache/m1-ci/bin), keyed by tool+version, so
 # subsequent runs are instant. If no prebuilt asset exists for the host
 # platform, it falls back to `cargo install` from the pinned tag.
@@ -68,6 +68,34 @@ asset_suffix() {
   esac
 }
 
+# Shared with the install action. Check only a trusted cache entry, an
+# accepted release download or a successful source build. Keep arbitrary
+# program output out of logs. Status 2 means the evaluator could not start
+# (typically an incompatible glibc), so a source build may help.
+check_tool_version() {
+  local binary="$1" tool="$2" version="$3" actual name number help_text
+  if ! actual="$("$binary" --version 2>/dev/null)"; then
+    if [ "$tool" = m1-eval ] && [ -z "$actual" ]; then return 2; fi
+    return 1
+  fi
+  actual="${actual%$'\r'}"
+  name="${actual%% *}"
+  number="${actual#* }"
+  if [ "$version" = latest ]; then
+    # Only the action's unresolved latest override has no concrete tag.
+    [[ "$number" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]] || return 1
+  else
+    [ "$number" = "${version#v}" ] || return 1
+  fi
+  if [ "$tool" = m1-cfg-export ] && [ "$name" = m1-typecheck ]; then
+    # Clap prints the package name for both binaries in this release.
+    help_text="$("$binary" --help 2>/dev/null)" || return 1
+    [[ "$help_text" == *--missing-only* ]] || return 1
+  else
+    [ "$name" = "$tool" ] || return 1
+  fi
+}
+
 # A release can ship several binaries. The optional second argument identifies
 # the package whose pin, release assets and source tag supply this binary.
 ensure_tool() {
@@ -76,7 +104,7 @@ ensure_tool() {
   version="$(tool_version "$(printf '%s' "${package#m1-}" | tr '[:lower:]' '[:upper:]')")" || return $?
   suffix="$(asset_suffix)"
 
-  local ext=""
+  local ext="" probe=0
   case "$suffix" in *.exe) ext=".exe" ;; esac
   dest="$CACHE_DIR/${tool}-${version}${ext}"
 
@@ -85,9 +113,13 @@ ensure_tool() {
   # The Linux evaluator may require a newer glibc than the developer has.
   # Probe verified downloads and cache hits before selecting the binary.
   if [ -x "$dest" ]; then
-    if [ "$tool" != m1-eval ] || "$dest" --version >/dev/null 2>&1; then
+    check_tool_version "$dest" "$tool" "$version" || probe=$?
+    if [ "$probe" -eq 0 ]; then
       printf '%s\n' "$dest"
       return 0
+    elif [ "$probe" -ne 2 ]; then
+      echo "m1-ci hook: cached $tool failed its version check (expected $version). Move '${dest##*/}' out of the cache and retry." >&2
+      return 1
     fi
     echo "m1-ci hook: cached $tool cannot start on this host. Building $version from source." >&2
   elif [ -n "$suffix" ]; then
@@ -125,11 +157,17 @@ ensure_tool() {
         return 1
       fi
       chmod +x "$dest.tmp" || return $?
-      if [ "$tool" != m1-eval ] || "$dest.tmp" --version >/dev/null 2>&1; then
+      check_tool_version "$dest.tmp" "$tool" "$version" || probe=$?
+      if [ "$probe" -eq 0 ]; then
         mv "$dest.tmp" "$dest" || return $?
         trap - INT TERM
         printf '%s\n' "$dest"
         return 0
+      elif [ "$probe" -ne 2 ]; then
+        echo "m1-ci hook: downloaded $tool failed its version check (expected $version)." >&2
+        rm -f "$dest.tmp"
+        trap - INT TERM
+        return 1
       fi
       echo "m1-ci hook: $tool cannot start on this host. Building $version from source." >&2
     else
@@ -153,7 +191,12 @@ ensure_tool() {
   fi
   cargo install --locked --git "https://github.com/${owner}/${package}.git" --tag "$version" \
     --root "$CACHE_DIR/cargo-${tool}-${version}" "${targets[@]}" >&2 || return $?
-  cp "$CACHE_DIR/cargo-${tool}-${version}/bin/${tool}${ext}" "$dest" || return $?
+  local built="$CACHE_DIR/cargo-${tool}-${version}/bin/${tool}${ext}"
+  if ! check_tool_version "$built" "$tool" "$version"; then
+    echo "m1-ci hook: source build of $tool failed its version check (expected $version)." >&2
+    return 1
+  fi
+  cp "$built" "$dest" || return $?
   printf '%s\n' "$dest"
 }
 

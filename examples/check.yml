@@ -43,6 +43,11 @@ jobs:
       # regression-suite: checks/regression/suite.toml
       # Check timed responses, simulated faults and CAN transmit periods.
       # scenario-suite: checks/scenarios/suite.toml
+      # Replay authorised captures only in a suitable private checkout.
+      # Keep the capture directory separate from scripts-path.
+      # conformance-suite: checks/conformance/suite.toml
+      # Check listed artifacts against manifest.json beside the release file.
+      # release-file: releases/candidate/release.toml
       # Compare DBC frames and signals with a reviewed interface.
       # can-interface: checks/can/interface.toml
       # Match project-file's TargetHardware to your CAN receive thresholds.

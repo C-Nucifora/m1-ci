@@ -1,0 +1,4 @@
+input_percent,expected_percent,observed_percent
+0,0,0
+40,20,20
+100,50,50

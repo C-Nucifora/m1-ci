@@ -1,0 +1,18 @@
+version = "1.2.0-rc.1"
+source_revision = "0123456789abcdef0123456789abcdef01234567"
+
+[[artifact]]
+kind = "firmware"
+path = "Bench image.txt"
+
+[[artifact]]
+kind = "calibration"
+path = "bench.m1cfg"
+
+[[artifact]]
+kind = "dbc"
+path = "bench.dbc"
+
+[[artifact]]
+kind = "test-evidence"
+path = "evidence/gain.csv"
