@@ -107,9 +107,11 @@ def local_file(root, name, *, create=False):
 
 
 def tool_pins():
-    with directory(Path(__file__).resolve().parents[1]) as root:
-        with local_file(root, "tools.env") as stream:
-            lines = stream.read().decode("utf-8").splitlines()
+    with (
+        directory(Path(__file__).resolve().parents[1]) as root,
+        local_file(root, "tools.env") as stream,
+    ):
+        lines = stream.read().decode("utf-8").splitlines()
     pins = {}
     for line in lines:
         if not line.strip() or line.lstrip().startswith("#"):

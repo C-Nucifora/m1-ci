@@ -11,6 +11,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_common import Invalid, Parser, load_scenario, load_suite, require
+from scenario_inputs import check_simulation
 
 
 def relative_path(name):
@@ -104,6 +105,7 @@ def load_fixture(root, case, seen):
 
 def run_case(args, root, case, seen, label):
     path, fixture = load_fixture(root, case, seen)
+    check_simulation(args.eval_bin, fixture)
     kind = fixture["provenance"]["kind"]
     command = [args.eval_bin, "--conformance", path]
     if args.synthetic:
