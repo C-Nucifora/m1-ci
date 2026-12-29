@@ -1,0 +1,12 @@
+// Repeat one big-endian sample per matching frame.
+CanComms.Init(0, 500);
+local <Unsigned Integer> rx = CanComms.RxOpenStandard(0, 0x241, 0, true);
+local <Boolean> received = CanComms.RxMessage(rx);
+if (received and CanComms.GetLength(rx) eq 2)
+{
+	Sample = CanComms.GetUnsignedInteger(rx, 0, 16);
+	local <Unsigned Integer> tx = CanComms.TxOpen(true);
+	CanComms.TxInitialise(tx, 2);
+	CanComms.SetUnsignedInteger(tx, 0, 16, Sample);
+	CanComms.TxStandard(tx, 0, 0x341);
+}

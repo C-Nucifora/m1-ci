@@ -1,0 +1,7 @@
+# Source counts for ../virtual-can/Project.m1prj only.
+# These numbers say nothing about the ECU's hardware capacity.
+[targets.ecu120]
+raw_rx_opens = { max = 1 }
+buffered_sites = { max = 0 }
+unresolved_filters = { max = 0 }
+dbc_rx_definitions = { max = 0 }

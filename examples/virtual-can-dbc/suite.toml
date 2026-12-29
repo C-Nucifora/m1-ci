@@ -1,0 +1,14 @@
+# The probe reads 125 * 0.5 - 40 = 22.5 degrees Celsius.
+# The reply encodes (22.5 - 25) / 0.25 = -10 as a little-endian signed integer.
+[[case]]
+project = "Project.m1prj"
+scenario = "scenario.toml"
+ticks = 2
+base_rate_hz = 100
+events = [
+  { tick = 0, direction = "rx", bus = 0, id = 0x451, bytes = [0x7D] },
+  { tick = 0, direction = "tx", bus = 0, id = 0x452, bytes = [0xF6, 0xFF] },
+]
+
+[case.channels]
+"Root.Probe.Temperature" = [22.5, 22.5]

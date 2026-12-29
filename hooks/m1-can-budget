@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+
+# Missing arguments must never fall back to a report without a check.
+for arg in "$@"; do
+  case "$arg" in
+    --budget|--budget=*|-h|--help) run_can_inventory "$@" ;;
+  esac
+done
+echo "Usage: m1-can-budget --project Project.m1prj --budget budget.toml [--fail-on-warning]" >&2
+exit 2

@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<MoTeCM1BuildSession>
+ <Project Name="Bench Sensor" TargetHardware="ecu120">
+  <ComponentStream>
+   <List>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Events"/>
+    <Component Classname="BuiltIn.EventKernel" Name="Root.Events.On 100Hz"/>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Sensor"/>
+    <Component Classname="BuiltIn.Channel" Name="Root.Sensor.Received">
+     <Props Type="bool" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.Channel" Name="Root.Sensor.Missed">
+     <Props Type="u32" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.Channel" Name="Root.Sensor.Fresh">
+     <Props Type="u32" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.Channel" Name="Root.Sensor.Valid">
+     <Props Type="bool" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.FuncUser" Filename="Sensor Update.m1scr" Name="Root.Sensor.Update">
+     <Props SelectedTrigger="Parent.Parent.Events.On 100Hz"/>
+    </Component>
+   </List>
+  </ComponentStream>
+ </Project>
+</MoTeCM1BuildSession>

@@ -1,0 +1,12 @@
+[[case]]
+project = "Project.m1prj"
+scenario = "scenario.toml"
+reference = "approved.json"
+channels = ["Root.Controller.Output"]
+
+[[case]]
+project = "../virtual-can/Project.m1prj"
+scenario = "../virtual-can/scenario.toml"
+reference = "repeater.json"
+channels = ["Root.Repeater.Sample"]
+can = true

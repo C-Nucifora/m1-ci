@@ -10,6 +10,11 @@ on:
 
 jobs:
   check:
+    # Revisions after v0.37.1 support an explicitly read-only caller.
+    # Grant security-events: write only when enabling SARIF uploads.
+    # permissions:
+    #   contents: read
+    #   security-events: write
     # Pin m1-ci to a release tag, not @main — the tag freezes the M1 toolchain
     # versions this workflow installs, so a new (stricter) tool release can't
     # break your CI without you bumping this tag deliberately. Keep this in step
@@ -17,10 +22,10 @@ jobs:
     uses: C-Nucifora/m1-ci/.github/workflows/check.yml@v0.37.1
     with:
       # Directory holding your scripts (searched recursively).
-      scripts-path: UQR-EV/01.00/Scripts
+      scripts-path: Scripts
       # Project file — enables symbol-aware type checking. Omit to let
       # m1-typecheck discover the nearest Project.m1prj upward from each script.
-      project-file: UQR-EV/01.00/Project.m1prj
+      project-file: Project.m1prj
       # Optional knobs (defaults shown):
       # The toolchain is pinned by THIS m1-ci tag. Override a single tool only
       # if you need to (a tag like "v0.16.0", or "latest"). The values below are
@@ -31,6 +36,21 @@ jobs:
       # typecheck-version: v0.52.0
       # project-version: v0.16.0
       # can-version: v0.2.6
+      # eval-version: v0.6.2
+      # These opt-in checks require a release that includes the jobs.
+      # can-suite: checks/can/suite.toml
+      # Compare reviewed channel samples and optional CAN traffic.
+      # regression-suite: checks/regression/suite.toml
+      # Check timed responses, simulated faults and CAN transmit periods.
+      # scenario-suite: checks/scenarios/suite.toml
+      # Compare DBC frames and signals with a reviewed interface.
+      # can-interface: checks/can/interface.toml
+      # Match project-file's TargetHardware to your CAN receive thresholds.
+      # can-budget: checks/can/budget.toml
+      # The calibration job uses project-file and the typecheck-version pin.
+      # calibration-file: parameters.m1cfg
+      # calibration-schema: checks/calibration.xsd
+      # require-all-parameters: false
       # tools-version: latest   # master override: track newest of every tool
       # m1-ci-ref / m1-ci-repo: only needed if you fork m1-ci or pin the
       #   workflow at a different tag than its composite-action default.
@@ -47,5 +67,4 @@ jobs:
       #   sync with their .m1dbc sources (m1-can export --check)? Opt-in: turn it
       #   on if you commit .dbc exports and configure them in the `[dbc]` section
       #   of your m1-tools.toml. Without that section it is a clean no-op.
-      # sarif-upload: true   # lint findings -> GitHub code scanning; the calling
-      #   job must grant `permissions: security-events: write`
+      # sarif-upload: true   # Publish lint and type findings to code scanning.

@@ -29,7 +29,7 @@ tool_owner() {
 
 # Read M1_<KEY>_VERSION from tools.env (e.g. tool_version LINT -> v0.9.0).
 tool_version() {
-  local key="$1" var="M1_${1}_VERSION" line
+  local var="M1_${1}_VERSION" line
   line="$(grep -E "^${var}=" "$REPO_DIR/tools.env" | head -n1)" || true
   if [ -z "$line" ]; then
     echo "m1-ci hook: ${var} not found in tools.env" >&2
@@ -68,27 +68,31 @@ asset_suffix() {
   esac
 }
 
-# Ensure the pinned `<tool>` binary is cached; print its path on stdout.
+# A release can ship several binaries. The optional second argument identifies
+# the package whose pin, release assets and source tag supply this binary.
 ensure_tool() {
-  local tool="$1" version suffix asset url dest owner
-  owner="$(tool_owner "$tool")"
-  version="$(tool_version "$(printf '%s' "${tool#m1-}" | tr '[:lower:]' '[:upper:]')")"
+  local tool="$1" package="${2:-$1}" version suffix asset url dest owner
+  owner="$(tool_owner "$package")"
+  version="$(tool_version "$(printf '%s' "${package#m1-}" | tr '[:lower:]' '[:upper:]')")" || return $?
   suffix="$(asset_suffix)"
 
   local ext=""
   case "$suffix" in *.exe) ext=".exe" ;; esac
   dest="$CACHE_DIR/${tool}-${version}${ext}"
 
+  mkdir -p "$CACHE_DIR" || return $?
+
+  # The Linux evaluator may require a newer glibc than the developer has.
+  # Probe verified downloads and cache hits before selecting the binary.
   if [ -x "$dest" ]; then
-    printf '%s\n' "$dest"
-    return 0
-  fi
-
-  mkdir -p "$CACHE_DIR"
-
-  if [ -n "$suffix" ]; then
+    if [ "$tool" != m1-eval ] || "$dest" --version >/dev/null 2>&1; then
+      printf '%s\n' "$dest"
+      return 0
+    fi
+    echo "m1-ci hook: cached $tool cannot start on this host. Building $version from source." >&2
+  elif [ -n "$suffix" ]; then
     asset="${tool}-${suffix}"
-    url="https://github.com/${owner}/${tool}/releases/download/${version}/${asset}"
+    url="https://github.com/${owner}/${package}/releases/download/${version}/${asset}"
     echo "m1-ci hook: fetching ${tool} ${version} ($suffix)…" >&2
     trap 'rm -f "$dest.tmp"' INT TERM
     if curl -fsSL -o "$dest.tmp" "$url"; then
@@ -100,9 +104,9 @@ ensure_tool() {
         # Classify failures (#48): a missing attestation (release predates the
         # pipeline) warns and proceeds; a REAL verification failure from an
         # authenticated gh (tampered asset, wrong repo) refuses the binary.
-        if _att_out=$(gh attestation verify "$dest.tmp" --repo "${owner}/${tool}" 2>&1); then
+        if _att_out=$(gh attestation verify "$dest.tmp" --repo "${owner}/${package}" 2>&1); then
           echo "m1-ci hook: verified build provenance for ${tool} ${version}." >&2
-        elif printf '%s' "$_att_out" | grep -qiE 'no attestations found|HTTP 404|Not Found'; then
+        elif grep -qiE 'no attestations found|HTTP 404|Not Found' <<<"$_att_out"; then
           echo "m1-ci hook: warning: no build provenance for ${tool} ${version} (predates attestation); proceeding." >&2
         else
           echo "m1-ci hook: ERROR: build-provenance verification failed for ${tool} ${version}; refusing to use the binary." >&2
@@ -120,15 +124,19 @@ ensure_tool() {
         trap - INT TERM
         return 1
       fi
-      chmod +x "$dest.tmp"
-      mv "$dest.tmp" "$dest"
-      trap - INT TERM
-      printf '%s\n' "$dest"
-      return 0
+      chmod +x "$dest.tmp" || return $?
+      if [ "$tool" != m1-eval ] || "$dest.tmp" --version >/dev/null 2>&1; then
+        mv "$dest.tmp" "$dest" || return $?
+        trap - INT TERM
+        printf '%s\n' "$dest"
+        return 0
+      fi
+      echo "m1-ci hook: $tool cannot start on this host. Building $version from source." >&2
+    else
+      echo "m1-ci hook: no prebuilt ${tool} for this platform; building from source…" >&2
     fi
     trap - INT TERM
     rm -f "$dest.tmp"
-    echo "m1-ci hook: no prebuilt ${tool} for this platform; building from source…" >&2
   else
     echo "m1-ci hook: no prebuilt asset target for $(uname -s)/$(uname -m); building ${tool} from source…" >&2
   fi
@@ -139,8 +147,28 @@ ensure_tool() {
     echo "m1-ci hook: cannot install ${tool}: no prebuilt binary and cargo is not available." >&2
     exit 1
   fi
-  cargo install --locked --git "https://github.com/${owner}/${tool}.git" --tag "$version" \
-    --root "$CACHE_DIR/cargo-${tool}-${version}" "$tool" >&2 || return $?
+  local targets=("$package")
+  if [ "$package" != "$tool" ]; then
+    targets=(--bin "$tool" "$package")
+  fi
+  cargo install --locked --git "https://github.com/${owner}/${package}.git" --tag "$version" \
+    --root "$CACHE_DIR/cargo-${tool}-${version}" "${targets[@]}" >&2 || return $?
   cp "$CACHE_DIR/cargo-${tool}-${version}/bin/${tool}${ext}" "$dest" || return $?
   printf '%s\n' "$dest"
+}
+
+# Build in the bundled crate so Cargo never reads the project's own config.
+run_can_inventory() {
+  local target
+  target="${CARGO_TARGET_DIR:-$CACHE_DIR/can-inventory}"
+  mkdir -p "$target"
+  target="$(cd "$target" && pwd)"
+  if ! (
+    cd "$REPO_DIR/examples/can-inventory" || exit 2
+    cargo build --quiet --locked --release --target-dir "$target"
+  ); then
+    echo "Could not build the CAN inventory. Check Cargo, Rust and the C compiler." >&2
+    exit 2
+  fi
+  exec "$target/release/can-inventory" "$@"
 }

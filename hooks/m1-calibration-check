@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# The exporter is a second binary in the pinned m1-typecheck release.
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+bin="$(ensure_tool m1-cfg-export m1-typecheck)"
+exec python3 -I "$REPO_DIR/scripts/check-calibration.py" --exporter "$bin" "$@"

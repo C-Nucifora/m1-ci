@@ -11,8 +11,12 @@ description: >
 
 inputs:
   tool:
-    description: "Tool/crate name, e.g. m1-fmt, m1-typecheck, m1-can."
+    description: "Binary name, e.g. m1-fmt, m1-typecheck, m1-cfg-export."
     required: true
+  package:
+    description: "Cargo package and default repository name if different from the binary."
+    required: false
+    default: ""
   version:
     description: "Release tag to install (e.g. 'v0.6.0'), or 'latest'."
     required: true
@@ -42,6 +46,7 @@ runs:
       env:
         GH_TOKEN: ${{ inputs.github-token }}
         TOOL: ${{ inputs.tool }}
+        PACKAGE: ${{ inputs.package }}
         TOOL_VERSION: ${{ inputs.version }}
         TOOLS_VERSION: ${{ inputs.tools-version }}
         TOOL_REPO: ${{ inputs.repo }}
@@ -50,7 +55,7 @@ runs:
         version="$TOOL_VERSION"
         # Master override wins over the per-tool pin when set.
         [ -n "$TOOLS_VERSION" ] && version="$TOOLS_VERSION"
-        repo="${TOOL_REPO:-C-Nucifora/$TOOL}"
+        repo="${TOOL_REPO:-C-Nucifora/${PACKAGE:-$TOOL}}"
         if [ "$version" = latest ]; then
           # Resolve to the concrete tag; if the API call fails, fall back to
           # the mutable 'latest' (which then bypasses the cache).
@@ -93,11 +98,15 @@ runs:
         cached="$HOME/.m1-tool-cache/$tool/$tool"
         echo "::group::Install $tool ($version)"
         if [ "$CACHE_HIT" = "true" ] && [ -f "$cached" ]; then
-          # The cached binary was attestation-verified before being stored,
-          # and the key pins the exact version — nothing to re-check.
-          install -m 0755 "$cached" "$dest"
-          echo "Installed $tool $version from the binary cache."
-          echo "need-source=false" >> "$GITHUB_OUTPUT"
+          # Caches can span runner images with different glibc versions.
+          if [ "$tool" = m1-eval ] && ! "$cached" --version >/dev/null 2>&1; then
+            echo "Cached $tool cannot start on this runner. Building $version from source."
+            echo "need-source=true" >> "$GITHUB_OUTPUT"
+          else
+            install -m 0755 "$cached" "$dest"
+            echo "Installed $tool $version from the binary cache."
+            echo "need-source=false" >> "$GITHUB_OUTPUT"
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "repo=$repo" >> "$GITHUB_OUTPUT"
           echo "::endgroup::"
@@ -122,17 +131,23 @@ runs:
           # predicate) FAILS CLOSED instead of running the binary anyway.
           if out=$(gh attestation verify "$RUNNER_TEMP/$asset" --repo "$repo" 2>&1); then
             echo "Verified build provenance for $tool $version."
-          elif printf '%s' "$out" | grep -qiE 'no attestations found|HTTP 404|Not Found'; then
+          elif grep -qiE 'no attestations found|HTTP 404|Not Found' <<<"$out"; then
             echo "::warning::no build provenance for $tool $version (release predates attestation); proceeding."
           else
             echo "::error::build-provenance verification FAILED for $tool $version — refusing to run the binary."
             printf '%s\n' "$out"
             exit 1
           fi
-          mkdir -p "$HOME/.m1-tool-cache/$tool"
-          install -m 0755 "$RUNNER_TEMP/$asset" "$cached"
           install -m 0755 "$RUNNER_TEMP/$asset" "$dest"
-          echo "Installed $tool $version from a release binary."
+          if [ "$tool" = m1-eval ] && ! "$dest" --version >/dev/null 2>&1; then
+            rm -f "$dest"
+            echo "$tool cannot start on this runner. Building $version from source."
+            need_source=true
+          else
+            mkdir -p "$HOME/.m1-tool-cache/$tool"
+            install -m 0755 "$RUNNER_TEMP/$asset" "$cached"
+            echo "Installed $tool $version from a release binary."
+          fi
         else
           rm -f "$RUNNER_TEMP/$asset"
           echo "No release asset for $tool ($version); building from source."
@@ -157,15 +172,20 @@ runs:
       shell: bash
       env:
         TOOL: ${{ inputs.tool }}
+        PACKAGE: ${{ inputs.package }}
         BUILD_VERSION: ${{ steps.prebuilt.outputs.version }}
         BUILD_REPO: ${{ steps.prebuilt.outputs.repo }}
       run: |
         set -euo pipefail
         # --locked (#23): build exactly the dependency set the tag's Cargo.lock
         # pins, instead of whatever resolves freshest at run time.
+        targets=("$TOOL")
+        if [ -n "$PACKAGE" ]; then
+          targets=(--bin "$TOOL" "$PACKAGE")
+        fi
         if [ "$BUILD_VERSION" = latest ]; then
-          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --root "$HOME/.local" "$TOOL"
+          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --root "$HOME/.local" "${targets[@]}"
         else
-          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --tag "$BUILD_VERSION" --root "$HOME/.local" "$TOOL"
+          cargo install --locked --git "https://github.com/$BUILD_REPO.git" --tag "$BUILD_VERSION" --root "$HOME/.local" "${targets[@]}"
         fi
         "$HOME/.local/bin/$TOOL" --help >/dev/null 2>&1 || true

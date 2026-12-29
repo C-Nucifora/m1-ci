@@ -13,8 +13,8 @@
 #         - id: m1-project-validate
 #         - id: m1-can-export-check
 #
-# Each hook downloads (once, cached) the pinned tool binary named in tools.env —
-# the same version CI installs — so there is nothing to install by hand.
+# Hooks use the same pinned tools as CI. Both CAN inventory hooks build the
+# bundled inventory with Cargo and a C compiler on first use.
 - id: m1-fmt
   name: m1-fmt (format check)
   description: Check MoTeC M1 script formatting (m1-fmt --check).
@@ -39,6 +39,14 @@
   entry: hooks/m1-project-validate
   language: script
   files: (^|/)Project\.m1prj$
+- id: m1-calibration-check
+  name: M1 calibration XML and parameter coverage
+  description: Pass the project and calibration paths in args. A local XSD is optional.
+  entry: hooks/m1-calibration-check
+  language: script
+  # A deletion or an included schema can change the result.
+  always_run: true
+  pass_filenames: false
 - id: m1-can-export-check
   name: m1-can export --check
   description: Check the committed Vector .dbc exports are in sync with their .m1dbc sources (m1-can export --check).
@@ -65,6 +73,44 @@
   files: (\.(m1dbc|m1scr|m1cfg)$|(^|/)Project\.m1prj$)
   # inspect needs --project, which cannot be inferred from the staged names, so
   # the consumer supplies it: args: [--project, <path>/Project.m1prj]
+  pass_filenames: false
+- id: m1-can-simulate
+  name: Virtual CAN (m1-eval)
+  description: Run a TOML suite with the pinned evaluator. Pass the suite path in args.
+  entry: hooks/m1-can-simulate
+  language: script
+  # A suite can depend on multiple projects, scenarios and input files.
+  # Run even after deletions, when no matching staged filename remains.
+  always_run: true
+  pass_filenames: false
+- id: m1-regression
+  name: M1 simulation regression
+  description: Compare selected channels and optional CAN traffic to reviewed references. Pass the suite path in args.
+  entry: hooks/m1-regression
+  language: script
+  # A deleted reference or scenario must still trigger a check.
+  always_run: true
+  pass_filenames: false
+- id: m1-scenario
+  name: M1 timed responses and faults
+  description: Check firmware responses and periodic CAN traffic. Pass the suite path in args.
+  entry: hooks/m1-scenario
+  language: script
+  always_run: true
+  pass_filenames: false
+- id: m1-can-interface
+  name: CAN interface compatibility
+  description: Compare DBC frames and signals with a reviewed manifest. Pass --project and --interface in args.
+  entry: hooks/m1-can-interface
+  language: script
+  always_run: true
+  pass_filenames: false
+- id: m1-can-budget
+  name: CAN receive budgets
+  description: Check the project's target and bus budgets. Pass --project and --budget in args.
+  entry: hooks/m1-can-budget
+  language: script
+  always_run: true
   pass_filenames: false
 - id: m1-project-normalize
   name: normalise M1 Build's per-save project stamps

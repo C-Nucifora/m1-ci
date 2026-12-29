@@ -1,0 +1,22 @@
+mode = "whole-project"
+duration_s = 0.04
+base_rate_hz = 100.0
+
+[[can.rx]]
+time_s = 0.0
+bus = 0
+id = 0x241
+bytes = [0x00, 0x2A]
+
+[[can.rx]]
+time_s = 0.01
+bus = 0
+id = 0x241
+bytes = [0xFF]
+
+# At 100 Hz the first poll after 21 ms is at 30 ms.
+[[can.rx]]
+time_s = 0.021
+bus = 0
+id = 0x241
+bytes = [0x00, 0x2B]

@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<MoTeCM1BuildSession>
+ <Project Name="Bench Thermometer" TargetHardware="ecu120">
+  <ComponentStream>
+   <List>
+    <Component Classname="BuiltIn.CAN.DBCRoot" Name="DBC"/>
+    <Component Classname="BuiltIn.CAN.DBC" Name="DBC.Bench"/>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Events"/>
+    <Component Classname="BuiltIn.EventKernel" Name="Root.Events.On 100Hz"/>
+    <Component Classname="BuiltIn.GroupCompound" Name="Root.Probe"/>
+    <Component Classname="BuiltIn.Channel" Name="Root.Probe.Temperature">
+     <Props Type="f32" Security="Tune" SelectedTags="Vehicle Normal"/>
+    </Component>
+    <Component Classname="BuiltIn.FuncUser" Filename="Probe Update.m1scr" Name="Root.Probe.Update">
+     <Props SelectedTrigger="Parent.Parent.Events.On 100Hz"/>
+    </Component>
+   </List>
+  </ComponentStream>
+ </Project>
+</MoTeCM1BuildSession>

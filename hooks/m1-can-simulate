@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Reuse the same evaluator release as the reusable workflow.
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+bin="$(ensure_tool m1-eval)"
+exec python3 -I -B "$REPO_DIR/scripts/check-can.py" --eval-bin "$bin" "$@"
