@@ -31,6 +31,18 @@ check_suite 0 'case 1 passed' 'case 2 passed' 'case 3 passed'
 cmp sensor.toml "$repo/examples/scenarios/sensor.toml"
 cmp ../regression/scenario.toml "$repo/examples/regression/scenario.toml"
 
+# The pinned evaluator ignores virtual bus models. Both the original and
+# fault-injected cases must refuse them before running an unmodelled replay.
+cat >> sensor.toml <<'TOML'
+
+[[simulation.buses]]
+bus = 0
+bitrate_bps = 500000
+TOML
+check_suite 2 'case 1 could not run' 'case 2 could not run' \
+  'cannot verify these simulation settings' 'case 3 passed'
+cp "$repo/examples/scenarios/sensor.toml" .
+
 # One tick late and a second failed rule in the same case. Keep running.
 sed -e 's/within_ms = 20/within_ms = 19/g' -e 's/period_ms = 10/period_ms = 20/g' suite.toml > "$suite"
 check_suite 1 'case 1 failed on cadence 1' 'case 2 failed on assertion 2' \

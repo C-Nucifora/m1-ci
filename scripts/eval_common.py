@@ -113,7 +113,10 @@ def tick_count(duration, rate):
     return count
 
 
-def evaluate(args, paths, *, modified=None):
+def evaluate(args, paths, scenario, *, modified=None):
+    from scenario_inputs import check_scenario
+
+    check_scenario(args.eval_bin, scenario if modified is None else modified)
     with tempfile.TemporaryDirectory() as directory:
         trace = Path(directory) / "trace.json"
         if modified is not None:
