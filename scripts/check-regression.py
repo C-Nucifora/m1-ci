@@ -195,7 +195,7 @@ def check_case(case, paths, args):
         )
         samples(expected, case, args, reference=True)
 
-    trace = evaluate(args, paths)
+    trace = evaluate(args, paths, scenario)
     actual = {**settings, "base_period_s": clock(trace, scenario), **samples(trace, case, args)}
     if args.record:
         return json.dumps(actual, allow_nan=False, indent=2) + "\n"

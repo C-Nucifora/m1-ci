@@ -58,7 +58,7 @@ def run_case(args, root, case, label):
     _, scenario = load_scenario(paths["scenario"])
     supplied = supplied_channels(scenario)
     modified = apply_faults(scenario, faults) if faults else None
-    trace = evaluate(args, paths, modified=modified)
+    trace = evaluate(args, paths, scenario, modified=modified)
     clock(trace, scenario)
     # The evaluator expands relative input names in the first function's scope.
     # It can also mark an input as computed after a script writes it back.

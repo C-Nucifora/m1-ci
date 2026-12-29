@@ -33,6 +33,9 @@ Keep your TOML suite beside your tests. Add one or more `[[case]]` tables.
 Each case runs once with fresh evaluator state. The runner resolves
 `project`, `scenario` and optional `config` paths relative to the suite.
 Use a TOML or JSON scenario and an optional `.m1cfg` calibration.
+The pinned evaluator accepts virtual CAN input frames but ignores
+`simulation` tables. The suite rejects a model unless the selected
+evaluator advertises support for every requested setting.
 Choose a descriptive `name` if you want one in local diagnostics.
 
 ```toml

@@ -75,7 +75,7 @@ def check_case(args, root, case):
 
     paths = input_paths(root, case)
     _, scenario = load_scenario(paths["scenario"])
-    trace = evaluate(args, paths)
+    trace = evaluate(args, paths, scenario)
     period = clock(trace, scenario)
     compare("tick count", ticks, len(trace["time"]), args.details)
     compare("base period", 1 / rate, period, args.details)
