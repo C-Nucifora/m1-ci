@@ -13,6 +13,7 @@ from eval_common import (
     Parser,
     can_events,
     clock,
+    compare_events,
     evaluate,
     input_paths,
     load_scenario,
@@ -21,14 +22,21 @@ from eval_common import (
     require,
     virtual_can,
 )
+from failure_replay import (
+    add_replay_options,
+    finish_replay,
+    prepare_replay,
+    remember_failure,
+    start_case,
+)
 
 
-def compare(label, expected, actual, details):
+def compare(label, expected, actual, details, **context):
     # Python considers True equal to 1. Keep booleans distinct from numbers.
     if expected != actual or isinstance(expected, bool) != isinstance(actual, bool):
         if details:
             label += f" (expected {expected!r}, got {actual!r})"
-        raise Mismatch(label)
+        raise Mismatch(label, expected=expected, actual=actual, **context)
 
 
 def expected_event(event):
@@ -48,7 +56,7 @@ def expected_event(event):
     }
 
 
-def check_case(args, root, case):
+def check_case(args, root, case, case_index):
     keys = {"project", "scenario", "config", "ticks", "base_rate_hz", "events", "channels"}
     require(isinstance(case, dict) and case.keys() <= keys, "unknown case field")
     ticks = case.get("ticks")
@@ -75,24 +83,22 @@ def check_case(args, root, case):
 
     paths = input_paths(root, case)
     _, scenario = load_scenario(paths["scenario"])
+    start_case(args, "can", case_index, case, paths)
     trace = evaluate(args, paths, scenario)
     period = clock(trace, scenario)
     compare("tick count", ticks, len(trace["time"]), args.details)
     compare("base period", 1 / rate, period, args.details)
     actual = virtual_can(trace)
-    for i, (want, got) in enumerate(zip(events, actual), 1):
-        for field, value in want.items():
-            compare(f"event {i} {field}", value, got[field], args.details)
-    compare("event count", len(events), len(actual), args.details)
+    compare_events(events, actual, args.details)
 
     for i, (name, expected) in enumerate(channels.items(), 1):
         label = f"channel {name!r}" if args.details else f"channel {i}"
         samples = trace["channels"].get(name)
         if samples is None:
-            raise Mismatch(f"{label} missing")
+            raise Mismatch(f"{label} missing", channel=name)
         compare(f"{label} sample count", ticks, len(samples), args.details)
         for tick, (want, got) in enumerate(zip(expected, samples)):
-            compare(f"{label} at tick {tick}", want, got, args.details)
+            compare(f"{label} at tick {tick}", want, got, args.details, tick=tick, channel=name)
     rx = sum(e["direction"] == "rx" for e in events)
     tick_label = "tick" if ticks == 1 else "ticks"
     channel_label = "channel" if len(channels) == 1 else "channels"
@@ -108,8 +114,10 @@ def main():
         action="store_true",
         help="show private evaluator diagnostics and mismatched values locally",
     )
+    add_replay_options(parser)
     args = parser.parse_args()
     try:
+        prepare_replay(args)
         root, cases = load_suite(args.suite)
     except (OSError, ValueError, RuntimeError, Invalid) as error:
         print(f"Invalid CAN suite ({error})" if args.details else "Invalid CAN suite")
@@ -117,9 +125,10 @@ def main():
     status = 0
     for index, case in enumerate(cases, 1):
         try:
-            summary = check_case(args, root, case)
+            summary = check_case(args, root, case, index)
             print(f"- CAN case {index} passed ({summary})")
         except Mismatch as error:
+            remember_failure(args, error)
             print(f"- CAN case {index} failed on {error}")
             status = max(status, 1)
         except Invalid as error:
@@ -137,7 +146,7 @@ def main():
             reason = str(error) if args.details else "check case paths and m1-eval trace format"
             print(f"- CAN case {index} could not run ({reason})")
             status = 2
-    return status
+    return finish_replay(args, status)
 
 
 if __name__ == "__main__":

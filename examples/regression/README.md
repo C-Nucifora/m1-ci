@@ -35,7 +35,7 @@ are relative to the suite file.
 | `scenario` | TOML or JSON input for `m1-eval` in function, cone or whole-project mode. |
 | `config` | Optional calibration file for the run. |
 | `reference` | JSON file with the approved results for this case. |
-| `channels` | Ordered list of exact channel paths. Each needs one finite number, boolean or string per tick, starting at tick 0. |
+| `channels` | Ordered list of exact channel paths. The pinned evaluator requires a number, boolean or string at every tick. |
 | `can` | Set to `true` to compare every consumed and transmitted frame. At least one virtual CAN call must run, even for a silent bus. |
 | `abs_tol`, `rel_tol` | Optional nonnegative tolerances for all numeric channel samples in this case. Both default to zero. |
 
@@ -54,7 +54,18 @@ source paths and call offsets stay out of the reference.
 Choose outputs that the firmware computes. An input that supplies the
 same value can mask a missed assignment. The runner checks which selected
 channels `m1-eval` marked as externally driven at any point in the run.
-The trace cannot tell which individual ticks used those values.
+Before recording, the runner checks each input, override and initial
+state against the project. With the pinned evaluator, give the exact path
+of a declared channel, parameter or constant. An unknown name in a trace
+does not establish that the firmware used it.
+
+With an evaluator that supports `--strict-inputs` and aligned traces, the
+same runner checks scoped names and records version 2 references. These
+preserve leading gaps as `null` and compare each sample's source, including
+held and externally supplied values. No sample moves to an earlier tick.
+Version 1 references still work. Replaying a version 2 reference requires
+an aligned evaluator. Use the [private replay option](../../docs/cli.md#replay-a-failure)
+to investigate a mismatch.
 
 ## Record and review a change
 

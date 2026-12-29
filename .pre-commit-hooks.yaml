@@ -20,25 +20,25 @@
   description: Check MoTeC M1 script formatting (m1-fmt --check).
   entry: hooks/m1-fmt
   language: script
-  files: \.m1scr$
+  files: (?i)\.m1scr$
 - id: m1-lint
   name: m1-lint
   description: Lint MoTeC M1 scripts (m1-lint).
   entry: hooks/m1-lint
   language: script
-  files: \.m1scr$
+  files: (?i)\.m1scr$
 - id: m1-typecheck
   name: m1-typecheck
   description: Type-check MoTeC M1 scripts (m1-typecheck).
   entry: hooks/m1-typecheck
   language: script
-  files: \.m1scr$
+  files: (?i)\.m1scr$
 - id: m1-project-validate
   name: m1-project validate
   description: Validate MoTeC M1 Project.m1prj structure (m1-project validate).
   entry: hooks/m1-project-validate
   language: script
-  files: (^|/)Project\.m1prj$
+  files: (?i)(^|/)Project\.m1prj$
 - id: m1-calibration-check
   name: M1 calibration XML and parameter coverage
   description: Pass the project and calibration paths in args. A local XSD is optional.
@@ -116,6 +116,20 @@
   name: CAN interface compatibility
   description: Compare DBC frames and signals with a reviewed manifest. Pass --project and --interface in args.
   entry: hooks/m1-can-interface
+  language: script
+  always_run: true
+  pass_filenames: false
+- id: m1-impact
+  name: M1 firmware impact
+  description: Compare a project or calibration pair. Pass the review TOML in args.
+  entry: hooks/m1-impact
+  language: script
+  always_run: true
+  pass_filenames: false
+- id: m1-can-load
+  name: CAN traffic budgets
+  description: Check a CAN load suite against per-bus budgets. Pass the suite path in args.
+  entry: hooks/m1-can-load
   language: script
   always_run: true
   pass_filenames: false

@@ -1,0 +1,15 @@
+[[case]]
+project = "../virtual-can-dbc/Project.m1prj"
+schedule = "schedule.toml"
+scenario = "scenario.toml"
+
+[[case.bus]]
+bus = 0
+max_percent = 10
+max_observed_percent = 10
+window_ms = 10
+max_peak_percent = 10
+
+[[case.tx]]
+bus = 0
+id = 0x452

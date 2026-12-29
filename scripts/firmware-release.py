@@ -37,9 +37,7 @@ def require(condition, message):
 def path_parts(name):
     # Validate the spelling before Path can discard empty or dot components.
     require(
-        isinstance(name, str)
-        and name.isprintable()
-        and not any(c in name for c in '\\:*?"<>|'),
+        isinstance(name, str) and name.isprintable() and not any(c in name for c in '\\:*?"<>|'),
         "Use a relative file path with forward slashes and no wildcards.",
     )
     parts = name.split("/")
@@ -121,7 +119,15 @@ def tool_pins():
         tool = "m1-" + match[1].lower().replace("_", "-")
         require(tool not in pins, "Duplicate tool pin in tools.env.")
         pins[tool] = match[2]
-    required = {"m1-fmt", "m1-lint", "m1-typecheck", "m1-project", "m1-can", "m1-eval"}
+    required = {
+        "m1-fmt",
+        "m1-lint",
+        "m1-typecheck",
+        "m1-project",
+        "m1-can",
+        "m1-eval",
+        "m1-visualiser",
+    }
     require(required <= pins.keys(), "Missing tool pin in tools.env.")
     return pins
 

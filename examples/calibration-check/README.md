@@ -1,8 +1,11 @@
 # Check a calibration against a project
 
-This read-only check parses both XML files, then asks `m1-cfg-export` how
-many project parameters the calibration omits. It does not check parameter
-values, types or extra entries.
+This read-only check parses both XML files, then compares the expected
+parameters from `m1-cfg-export` with calibration entries. The names
+`Root.Demo.Gain.Value` and `Demo.Gain.Value` count as the same parameter.
+Each parameter needs one scalar cell. Duplicate or ambiguous names fail
+even in a partial calibration. The check does not judge tuning values,
+types or extra entries.
 
 Run this from the m1-ci checkout with Python 3.9 or newer and an
 authenticated GitHub CLI. The [sample calibration](parameters.m1cfg)

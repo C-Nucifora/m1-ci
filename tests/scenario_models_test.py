@@ -24,7 +24,7 @@ class ModelTests(unittest.TestCase):
         args = SimpleNamespace(eval_bin="legacy")
         model = {"simulation": {"buses": [{"bus": 0, "bitrate_bps": 500000}]}}
         with self.assertRaisesRegex(Invalid, "cannot verify"):
-            evaluate(args, {}, model)
+            evaluate(args, {"project": Path("Project.m1prj")}, model)
         self.assertEqual([call.args[0] for call in run.call_args_list], [["legacy", "--help"]])
 
     @patch("scenario_inputs.subprocess.run")

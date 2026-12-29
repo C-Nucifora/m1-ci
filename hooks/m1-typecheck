@@ -2,6 +2,7 @@
 # pre-commit hook: m1-typecheck on the staged .m1scr files. The Project.m1prj is
 # auto-discovered upward from each script (m1-typecheck's default).
 set -euo pipefail
+# shellcheck source=hooks/lib.sh
 . "$(cd "$(dirname "$0")" && pwd)/lib.sh"
 bin="$(ensure_tool m1-typecheck)"
-exec "$bin" "$@"
+exec python3 -I -B "$REPO_DIR/scripts/project_scope.py" --binary "$bin" typecheck -- "$@"

@@ -20,11 +20,15 @@ Usage: m1 COMMAND [ARGS...]
   doctor [TOOL...]               Check cached versions offline
   install [TOOL...]              Install pinned releases into the hook cache
   init [DIR]                     Create m1-tools.toml without overwriting it
+  projects [DIR]                 Print a GitHub Actions project matrix
+  check --all [DIR]              Check each project in the directory
   check [DIR] [--project FILE]   Check scripts and validate Project.m1prj
   check FILE.m1prj               Check the project and scripts beside it
+  test impact REVIEW.toml        Review firmware and calibration changes
   test regression SUITE.toml     Compare reviewed results
   test scenario SUITE.toml       Check timed responses and faults
   test can SUITE.toml            Check virtual CAN frames and samples
+  test can-load SUITE.toml       Check scheduled and simulated CAN load
   test conformance SUITE.toml    Require an M1 Sim capture for each case
   release build RELEASE.toml     Create a local manifest for review
   release verify RELEASE.toml    Check the reviewed manifest and files
@@ -33,8 +37,12 @@ Usage: m1 COMMAND [ARGS...]
                                  Pass arguments to the pinned tool
   --version                      Show the m1-ci version
 
-Tools: fmt, lint, typecheck, project, can, eval. Omit TOOL to select all.
-Use --details with regression, scenario or can, and --record with regression.
+Tools: fmt, lint, typecheck, project, can, eval, visualiser. Omit TOOL to select all.
+Use --details with regression, scenario, can or can-load for local diagnostics.
+With regression, scenario or can, add --failure-file FILE [--workspace DIR]
+to save a local replay. Regression accepts --record or --impact FILE.
+Use --report FILE with impact or can-load to save a private JSON report.
+Impact also accepts --markdown FILE. Use --fail-on-warning with can-load.
 See docs/cli.md for examples. Help and doctor never install tools.
 HELP
 }
@@ -59,13 +67,13 @@ manage_tools() {
   local action="$1" name tool version bin status=0
   shift
   if [ "$#" -eq 0 ]; then
-    set -- fmt lint typecheck project can eval
+    set -- fmt lint typecheck project can eval visualiser
   fi
   # Reject the whole request before installing anything.
   for name in "$@"; do
     case "${name#m1-}" in
-      fmt|lint|typecheck|project|can|eval) ;;
-      *) usage_error "Expected fmt, lint, typecheck, project, can or eval." ;;
+      fmt|lint|typecheck|project|can|eval|visualiser) ;;
+      *) usage_error "Expected fmt, lint, typecheck, project, can, eval or visualiser." ;;
     esac
   done
 
@@ -131,8 +139,10 @@ check_script_owner() {
 check_project() (
   root=""
   project=""
+  all=false
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --all) all=true ;;
       --project)
         [ -z "$project" ] && [ -n "${2:-}" ] || usage_error "Expected one --project FILE."
         project="$2"
@@ -144,14 +154,16 @@ check_project() (
     esac
     shift
   done
-  if [ -z "$project" ] && [ -f "$root" ] && [[ "$root" == *.[mM]1[pP][rR][jJ] ]]; then
+  if [ "$all" = true ]; then
+    [ -z "$project" ] && [ -d "${root:-.}" ] || usage_error "--all expects a directory."
+  elif [ -z "$project" ] && [ -f "$root" ] && [[ "$root" == *.[mM]1[pP][rR][jJ] ]]; then
     project="$root"
     root=""
   fi
   if [ -n "$project" ]; then
     [ -f "$project" ] || usage_error "Project file not found."
     if [ -z "$root" ]; then root="$(dirname -- "$project")"; fi
-  elif [ -f "${root:-.}/Project.m1prj" ]; then
+  elif [ "$all" != true ] && [ -f "${root:-.}/Project.m1prj" ]; then
     project="${root:-.}/Project.m1prj"
   fi
   [ -d "${root:-.}" ] || usage_error "Script directory not found."
@@ -167,9 +179,10 @@ check_project() (
   # Never batch unrelated projects into a single type check. Collect and
   # inspect the whole selection before any hook can print script contents.
   temp="$(mktemp -d "${TMPDIR:-/tmp}/m1-check.XXXXXXXX")"
-  trap 'rm -f -- "$temp/inputs" "$temp/scripts"; rmdir -- "$temp"' EXIT
+  trap 'rm -f -- "$temp/inputs" "$temp/scripts" "$temp/projects"; rmdir -- "$temp"' EXIT
   scripts="$temp/scripts"
   checked_dir=""
+  : > "$temp/projects"
   find "$root" -type d \( -iname .git -o -samefile "$REPO_DIR" \) -prune -o \
     -type f \( -iname '*.m1scr' -o -iname 'Project.m1prj' \) -print0 > "$temp/inputs"
   while IFS= read -r -d '' file; do
@@ -179,28 +192,36 @@ check_project() (
         checked_dir="${file%/*}"
       fi
       printf '%s\0' "$file"
+    elif [ "$all" = true ]; then
+      continue
     elif [ -z "$project" ] && [ "${file%/*}" = "$root" ]; then
       project="$file"
     elif [ -z "$project" ] || [ ! "$file" -ef "$project" ]; then
       usage_error "Select one project directory or its Scripts folder and --project FILE."
     fi
   done < "$temp/inputs" > "$scripts"
+  if [ "$all" = true ]; then
+    python3 -I -B "$REPO_DIR/scripts/project_scope.py" --root "$root" --exclude "$REPO_DIR" \
+      --list "$temp/projects" discover > /dev/null
+  fi
 
   status=0
   if [ -s "$scripts" ]; then
     xargs -0 "$HOOKS_DIR/m1-fmt" < "$scripts" || status=1
     xargs -0 "$HOOKS_DIR/m1-lint" < "$scripts" || status=1
-    if [ -n "$project" ]; then
-      xargs -0 "$HOOKS_DIR/m1-typecheck" --project "$project" < "$scripts" || status=1
-    else
-      xargs -0 "$HOOKS_DIR/m1-typecheck" < "$scripts" || status=1
-    fi
-  elif [ -z "$project" ]; then
+    checker="$(ensure_tool m1-typecheck)"
+    python3 -I -B "$REPO_DIR/scripts/project_scope.py" --binary "$checker" \
+      --list "$scripts" --project "$project" typecheck || status=1
+  elif [ -z "$project" ] && [ ! -s "$temp/projects" ]; then
     usage_error "No .m1scr files or Project.m1prj found."
   else
     echo "No .m1scr files found. Checking the project only." >&2
   fi
-  if [ -n "$project" ]; then
+  if [ "$all" = true ]; then
+    while IFS= read -r -d '' file; do
+      "$HOOKS_DIR/m1-project-validate" "$file" || status=1
+    done < "$temp/projects"
+  elif [ -n "$project" ]; then
     "$HOOKS_DIR/m1-project-validate" "$project" || status=1
   else
     echo "No Project.m1prj in the script directory. Use --project FILE to validate one." >&2
@@ -209,20 +230,41 @@ check_project() (
 )
 
 run_suite() {
-  local kind="${1:-}" hook arg suite=""
+  local kind="${1:-}" hook arg suite="" value_for=""
   case "$kind" in
+    impact) hook=m1-impact ;;
     regression) hook=m1-regression ;;
     scenario) hook=m1-scenario ;;
     can|virtual-can) hook=m1-can-simulate ;;
+    can-load) hook=m1-can-load ;;
     conformance) hook=m1-conformance ;;
-    *) usage_error "Expected a regression, scenario, can or conformance suite." ;;
+    *) usage_error "Expected an impact, regression, scenario, can, can-load or conformance file." ;;
   esac
   shift
   # The underlying Python runners also accept --eval-bin. Keep that choice
   # with the hook, and pass only the public options through.
   for arg in "$@"; do
+    if [ -n "$value_for" ]; then
+      [ -n "$arg" ] && [[ "$arg" != -* ]] || usage_error "Expected a path after $value_for."
+      value_for=""
+      continue
+    fi
     case "$arg" in
-      --details) [ "$kind" != conformance ] || usage_error "Conformance takes only SUITE.toml." ;;
+      --fail-on-warning)
+        [ "$kind" = can-load ] || usage_error "This option requires can-load." ;;
+      --report)
+        [ "$kind" = can-load ] || [ "$kind" = impact ] || usage_error "Reports need can-load or impact."
+        value_for="$arg" ;;
+      --markdown)
+        [ "$kind" = impact ] || usage_error "Markdown requires impact."
+        value_for="$arg" ;;
+      --impact)
+        [ "$kind" = regression ] || usage_error "Only regression accepts a priority report."
+        value_for="$arg" ;;
+      --failure-file|--workspace)
+        [ "$kind" != conformance ] && [ "$kind" != can-load ] && [ "$kind" != impact ] || usage_error "Replay needs a regression, scenario or CAN test."
+        value_for="$arg" ;;
+      --details) [ "$kind" != conformance ] && [ "$kind" != impact ] || usage_error "This check does not accept --details." ;;
       --record) [ "$kind" = regression ] || usage_error "Only regression supports --record." ;;
       -*) usage_error "Unknown test option." ;;
       *)
@@ -230,6 +272,7 @@ run_suite() {
         suite="$arg" ;;
     esac
   done
+  [ -z "$value_for" ] || usage_error "Expected a path after $value_for."
   [ -f "$suite" ] || usage_error "Expected an existing suite file."
   exec "$HOOKS_DIR/$hook" "$@"
 }
@@ -263,7 +306,7 @@ case "$command_name" in
   simulate) selected_tool=m1-eval ;;
   release) exec python3 -I -B "$checkout/scripts/firmware-release.py" "$@" ;;
   can|project|fmt|lint|typecheck) selected_tool="m1-$command_name" ;;
-  doctor|install|init|check|test) ;;
+  doctor|install|init|projects|check|test) ;;
   *) usage_error "Unknown command." ;;
 esac
 
@@ -284,7 +327,12 @@ if [ "$show_help" = true ] && { [ -z "$selected_tool" ] || [ -z "$cache_home" ];
   usage
   exit 0
 fi
-if [ "$command_name" = init ]; then init_config "$@"; exit 0; fi
+case "$command_name" in
+  init) init_config "$@"; exit 0 ;;
+  projects)
+    [ "$#" -le 1 ] || usage_error "Expected one project directory."
+    exec python3 -I -B "$checkout/scripts/project_scope.py" --root "${1:-.}" --exclude "$checkout" matrix ;;
+esac
 [ -n "$cache_home" ] || usage_error "Set HOME, XDG_CACHE_HOME or M1_CI_CACHE for the hook cache."
 
 # shellcheck source=hooks/lib.sh disable=SC1091

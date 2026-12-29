@@ -131,6 +131,7 @@ jobs:
           check project "$M1_PROJECT_VERSION"
           check can "$M1_CAN_VERSION"
           check eval "$M1_EVAL_VERSION"
+          check visualiser "$M1_VISUALISER_VERSION"
           exit "$fail"
 
       - name: Check the bundled CAN inventory against tools.env
@@ -235,6 +236,7 @@ jobs:
           check project "$M1_PROJECT_VERSION"
           check can "$M1_CAN_VERSION"
           check eval "$M1_EVAL_VERSION"
+          check visualiser "$M1_VISUALISER_VERSION"
           exit "$fail"
 
   # The local hooks must actually run the pinned binaries against the clean
@@ -255,6 +257,20 @@ jobs:
           find tests/fixture -name '*.m1scr' -print0 | xargs -0 ./hooks/m1-lint
           find tests/fixture -name '*.m1scr' -print0 | xargs -0 ./hooks/m1-typecheck
           ./hooks/m1-project-validate tests/fixture/Project.m1prj
+      - name: Compare calibration revisions and run every regression case
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ./bin/m1 test impact examples/impact/review.toml --report "$RUNNER_TEMP/impact.json"
+          ./bin/m1 test regression examples/regression/suite.toml --impact "$RUNNER_TEMP/impact.json"
+          . ./hooks/lib.sh
+          python3 -I -B tests/impact.py --project-bin "$(ensure_tool m1-project)" \
+            --visualiser-bin "$(ensure_tool m1-visualiser)" --eval-bin "$(ensure_tool m1-eval)"
+      - name: Verify both calibration name forms and reject conflicting values
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/calibration.sh
       - name: Run the virtual CAN hook on the DBC example
         env:
           GH_TOKEN: ${{ github.token }}
@@ -269,6 +285,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./tests/scenarios.sh
+      - name: Check bus utilisation, simulated bursts and incomplete schedules
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ./bin/m1 test can-load examples/can-load/suite.toml
+          . ./hooks/lib.sh
+          python3 -I -B tests/can-load.py --can-bin "$(ensure_tool m1-can)" --eval-bin "$(ensure_tool m1-eval)"
+      - name: Check private failure replays and reject misspelled inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./tests/failure-replay.sh
       - name: Check the local command and reject synthetic conformance evidence
         env:
           GH_TOKEN: ${{ github.token }}
@@ -277,8 +304,12 @@ jobs:
           ./bin/m1 doctor fmt lint typecheck project eval
           ./bin/m1 check tests/fixture
           ./tests/check-owner.sh
-          ./bin/m1 test regression examples/regression/suite.toml
           . ./hooks/lib.sh
+          python3 -I -B tests/typecheck-scope.py "$(ensure_tool m1-typecheck)"
+          cp -R tests/fixture "$RUNNER_TEMP/Mixed case"
+          mv "$RUNNER_TEMP/Mixed case/Project.m1prj" "$RUNNER_TEMP/Mixed case/PROJECT.M1PRJ"
+          ./bin/m1 check "$RUNNER_TEMP/Mixed case/PROJECT.M1PRJ"
+          ./bin/m1 test regression examples/regression/suite.toml
           evaluator="$(ensure_tool m1-eval)"
           suite=examples/conformance/suite.toml
           python3 -I -B scripts/check-conformance.py --eval-bin "$evaluator" --synthetic "$suite"
@@ -345,7 +376,9 @@ jobs:
       # inside tests/fixture-dbc.
       run-can-export-check: true
       can-suite: examples/virtual-can/suite.toml
+      can-load-suite: examples/can-load/suite.toml
       regression-suite: examples/regression/suite.toml
+      impact-file: examples/impact/review.toml
       scenario-suite: examples/scenarios/suite.toml
       can-budget: examples/can-inventory/budget.toml
       calibration-file: examples/calibration-check/parameters.m1cfg

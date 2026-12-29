@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Check offered load and, when supplied, the evaluator's simulated wire traffic.
+set -euo pipefail
+# shellcheck source=hooks/lib.sh
+. "$(cd "$(dirname "$0")" && pwd)/lib.sh"
+can="$(ensure_tool m1-can)"
+evaluator="$(ensure_tool m1-eval)"
+exec python3 -I -B "$REPO_DIR/scripts/check-can-load.py" --can-bin "$can" --eval-bin "$evaluator" "$@"

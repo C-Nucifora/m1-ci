@@ -2,15 +2,17 @@
 """Replay each fixture against its own M1 Sim capture with m1-eval."""
 
 import hashlib
-import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 # Isolated Python (-I) omits the script directory. Import only bundled helpers.
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from eval_common import Invalid, Parser, load_scenario, load_suite, require
+from project_inputs import inputs
 from scenario_inputs import check_simulation
 
 
@@ -23,7 +25,9 @@ def relative_path(name):
         and ":" not in name,
         "expected a relative local path",
     )
-    return Path(name)
+    path = Path(name)
+    require(not any(part.lower() == ".git" for part in path.parts), "invalid input path")
+    return path
 
 
 def local_path(root, base, name):
@@ -41,39 +45,97 @@ def local_path(root, base, name):
     return path
 
 
-def databases(directory):
-    with os.scandir(directory) as entries:
-        for entry in entries:
-            require(not entry.is_symlink(), "linked project files are not allowed")
-            if entry.is_dir():
-                yield from databases(entry.path)
-            elif Path(entry.name).suffix.lower() == ".m1dbc":
-                require(entry.is_file(), "expected a regular DBC file")
-                yield Path(entry.path)
-
-
-def check_sources(bundle, directory, project, case):
-    # The pinned evaluator loads DBCs but rejects them in project.files. Newer
-    # evaluators can carry these same hashes directly in the fixture manifest.
-    native = {}
-    for entry in project["files"]:
-        name = entry["path"]
-        path = relative_path(name)
-        require(".." not in path.parts, "invalid manifest path")
-        if path.suffix.lower() == ".m1dbc":
-            require(name not in native, "duplicate DBC in manifest")
-            native[name] = entry["sha256"]
-    require(not native or "dbc" not in case, "declare DBCs in one place only")
-    expected = case.get("dbc", native)
-    files = {path.relative_to(bundle).as_posix(): path for path in databases(directory)}
+def manifest_path(name):
+    path = relative_path(name)
     require(
-        isinstance(expected, dict) and expected.keys() == files.keys(),
-        "declare exactly one hash per project DBC",
+        path.parts and ".." not in path.parts and path.as_posix() == name,
+        "expected a normalized manifest path",
     )
-    for name, path in files.items():
-        with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        require(digest == expected[name], "DBC hash mismatch")
+    return path
+
+
+def manifest(project, case):
+    """The released evaluator needs DBC hashes in the suite instead of the fixture."""
+    hashes = {}
+    names = set()
+
+    def add(name, digest):
+        path = manifest_path(name)
+        key = name.lower()
+        require(key not in names, "duplicate manifest path")
+        names.add(key)
+        require(
+            isinstance(digest, str)
+            and len(digest) == 64
+            and all(c in "0123456789abcdef" for c in digest),
+            "invalid project SHA-256",
+        )
+        hashes[path] = digest
+
+    require(isinstance(project["files"], list), "invalid fixture manifest")
+    for entry in project["files"]:
+        require(
+            isinstance(entry, dict) and entry.keys() == {"path", "sha256"}, "invalid manifest entry"
+        )
+        add(entry["path"], entry["sha256"])
+    if "dbc" in case:
+        require(
+            isinstance(case["dbc"], dict)
+            and not any(path.suffix.lower() == ".m1dbc" for path in hashes),
+            "declare DBCs in one place only",
+        )
+        for name, digest in case["dbc"].items():
+            require(manifest_path(name).suffix.lower() == ".m1dbc", "expected a DBC path")
+            add(name, digest)
+    return hashes
+
+
+def stage_fixture(root, path, source, project, case, destination):
+    """Recreate the fixture's relative paths without exposing adjacent revisions."""
+    bundle = local_path(root, path.parent, project["root"])
+    require(bundle.is_dir(), "invalid project root")
+    descriptor = manifest_path(project["project"])
+    require(descriptor.suffix.lower() == ".m1prj", "invalid project path")
+    selected = {descriptor: local_path(bundle, bundle, project["project"])}
+    require(selected[descriptor].is_file(), "invalid project descriptor")
+    if project.get("config") is not None:
+        config = manifest_path(project["config"])
+        require(config.suffix.lower() == ".m1cfg", "invalid calibration path")
+        selected[config] = local_path(bundle, bundle, project["config"])
+
+    scripts = set()
+    for file in inputs(selected[descriptor].parent, excluded=destination):
+        if file.suffix.lower() == ".m1scr":
+            key = file.name.lower()
+            require(key not in scripts, "duplicate script basename")
+            scripts.add(key)
+        selected[file.relative_to(bundle)] = file
+
+    hashes = manifest(project, case)
+    require(selected.keys() == hashes.keys(), "manifest must cover exactly the project inputs")
+    identities = set()
+    for name, file in selected.items():
+        require(file.is_file(), "invalid project input")
+        info = file.stat()
+        identity = (info.st_dev, info.st_ino)
+        require(identity not in identities, "duplicate project input")
+        identities.add(identity)
+        target = destination / file.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        # Verify the private copy. A later edit to the checkout cannot alter a run.
+        with file.open("rb") as original, target.open("xb+") as copy:
+            shutil.copyfileobj(original, copy)
+            copy.seek(0)
+            digest = hashlib.file_digest(copy, "sha256").hexdigest()
+        require(digest == hashes[name], "project input hash mismatch")
+
+    fixture = destination / path.relative_to(root)
+    fixture.parent.mkdir(parents=True, exist_ok=True)
+    # Preserve any intermediate directories traversed by a relative root.
+    (fixture.parent / project["root"]).mkdir(parents=True, exist_ok=True)
+    with fixture.open("xb") as copy:
+        copy.write(source)
+    return fixture
 
 
 def load_fixture(root, case, seen):
@@ -89,40 +151,36 @@ def load_fixture(root, case, seen):
     seen.add(identity)
 
     try:
-        _, fixture = load_scenario(path)
+        source, fixture = load_scenario(path)
     except Invalid as error:
         raise Invalid("invalid fixture document") from error
 
-    project = fixture["project"]
-    bundle = local_path(root, path.parent, project["root"])
-    if project.get("config") is not None:
-        require(".." not in relative_path(project["config"]).parts, "invalid calibration path")
-    descriptor = local_path(bundle, bundle, project["project"])
-    require(bundle.is_dir() and descriptor.is_file(), "invalid project path")
-    check_sources(bundle, descriptor.parent, project, case)
-    return path, fixture
+    return path, source, fixture
 
 
 def run_case(args, root, case, seen, label):
-    path, fixture = load_fixture(root, case, seen)
-    check_simulation(args.eval_bin, fixture)
+    path, source, fixture = load_fixture(root, case, seen)
     kind = fixture["provenance"]["kind"]
-    command = [args.eval_bin, "--conformance", path]
     if args.synthetic:
         require(kind == "synthetic", "the demonstration requires synthetic fixtures")
-    else:
-        # The evaluator checks for *any* capture in one process. Pass just one
-        # fixture so a genuine capture cannot cover another case in the suite.
-        command.append("--require-m1-sim-capture")
+    check_simulation(args.eval_bin, fixture)
 
-    # Both the success line and errors can contain restricted data.
-    result = subprocess.run(
-        command,
-        check=False,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    with tempfile.TemporaryDirectory(prefix="m1-conformance-") as directory:
+        staged = stage_fixture(
+            root, path, source, fixture["project"], case, Path(directory).resolve()
+        )
+        command = [args.eval_bin, "--conformance", staged]
+        if not args.synthetic:
+            # One process per fixture prevents a capture from covering another case.
+            command.append("--require-m1-sim-capture")
+        # Both success lines and errors can contain restricted data.
+        result = subprocess.run(
+            command,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
     require(result.returncode in (0, 1), "m1-eval could not run the check")
     if not args.synthetic and kind != "m1-sim":
         print(f"{label} failed (M1 Sim capture required)")

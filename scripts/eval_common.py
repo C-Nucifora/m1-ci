@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from validation import Invalid, require
+
 try:
     import tomllib
 except ImportError:
@@ -22,17 +24,12 @@ class Parser(argparse.ArgumentParser):
         self.exit(2, "Invalid arguments. See --help.\n")
 
 
-class Invalid(Exception):
-    """A suite, reference or evaluator error safe to print in CI."""
-
-
 class Mismatch(Exception):
-    """A difference between two valid results."""
+    """A difference between two valid results. Context stays in private reports."""
 
-
-def require(condition, message):
-    if not condition:
-        raise Invalid(message)
+    def __init__(self, message, *, tick=0, **context):
+        super().__init__(message)
+        self.context = {"tick": tick, **context}
 
 
 def number(value):
@@ -113,18 +110,25 @@ def tick_count(duration, rate):
     return count
 
 
-def evaluate(args, paths, scenario, *, modified=None):
-    from scenario_inputs import check_scenario
+def evaluate(args, paths, scenario, *, modified=None, coverage=None, isolated=False):
+    from project_inputs import isolate
+    from scenario_inputs import check_bindings, evaluator_options
 
-    check_scenario(args.eval_bin, scenario if modified is None else modified)
+    options, bindings = evaluator_options(
+        args, paths["project"], scenario if modified is None else modified
+    )
     with tempfile.TemporaryDirectory() as directory:
         trace = Path(directory) / "trace.json"
+        if not isolated and "--strict-inputs" not in options:
+            paths = isolate(paths, Path(directory) / "project")
         if modified is not None:
             # Keep the source scenario intact. Only the evaluator reads this copy.
             scenario = Path(directory) / "scenario.json"
             scenario.write_text(json.dumps(modified, allow_nan=False), encoding="utf-8")
             paths = {**paths, "scenario": scenario}
-        command = [args.eval_bin]
+        command = [args.eval_bin, *options]
+        if coverage is not None:
+            command.extend(["--execution-coverage", coverage])
         for key in ("project", "scenario", "config"):
             if key in paths:
                 command.extend([f"--{key}", paths[key]])
@@ -137,6 +141,7 @@ def evaluate(args, paths, scenario, *, modified=None):
         require(result.returncode == 0, "m1-eval failed")
         data = read_json(trace.read_bytes())
         require(isinstance(data, dict), "invalid m1-eval trace")
+        check_bindings(data, options, bindings)
         return data
 
 
@@ -222,6 +227,29 @@ def can_events(events, times, reference):
         )
         selected.append({key: event[key] for key in fields})
     return selected
+
+
+def compare_events(expected, actual, details):
+    """Point a replay at the first lost, extra or different frame."""
+    for index, (want, got) in enumerate(zip(expected, actual), 1):
+        for field, value in want.items():
+            if value != got[field]:
+                label = f"event {index} {field}"
+                if details:
+                    label += f" (expected {value!r}, got {got[field]!r})"
+                raise Mismatch(
+                    label,
+                    tick=min(want["base_tick"], got["base_tick"]),
+                    expected=value,
+                    actual=got[field],
+                )
+    if len(expected) != len(actual):
+        longer = expected if len(expected) > len(actual) else actual
+        tick = longer[min(len(expected), len(actual))]["base_tick"]
+        label = "event count"
+        if details:
+            label += f" (expected {len(expected)}, got {len(actual)})"
+        raise Mismatch(label, tick=tick, expected=len(expected), actual=len(actual))
 
 
 def virtual_can(trace):

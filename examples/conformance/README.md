@@ -56,12 +56,22 @@ the suite. Use relative paths with forward slashes. Keep every input
 under the suite directory and avoid symlinks. The descriptor, optional
 calibration and manifest paths are relative to `project.root`.
 
+The runner copies each fixture and its verified inputs to a private
+temporary directory, preserving their bytes and relative paths. It
+checks the SHA-256 of every copy against the manifest before replay.
+Include every script and database below the descriptor directory, except
+those under `.git` or another `Project.m1prj`. The runner rejects links,
+repeated paths, duplicate script filenames and missing or extra inputs.
+
+If the fixture uses `[simulation]`, the evaluator must report support
+for each requested model. An unsupported model stops that case before
+replay.
+
 ### Include CAN databases
 
 The pinned evaluator loads `.m1dbc` files but rejects them in
 `project.files`. For each case with CAN databases, include a `[case.dbc]`
-table in the suite. List every database under the descriptor directory,
-including subdirectories. Use exact paths relative to `project.root`
+table in the suite. Use exact paths relative to `project.root`
 and the lowercase SHA-256 of each file at capture time.
 
 ```toml
@@ -115,8 +125,8 @@ same suite. Case numbers start at 1. The runner continues after failures.
 | Exit | Meaning |
 | --- | --- |
 | 0 | All cases passed in the selected mode. |
-| 1 | A fixture lacked M1 Sim evidence or the evaluator rejected its data, hashes or results. |
-| 2 | A suite, path, setup or evaluator report error prevented a check. This takes precedence. |
+| 1 | A fixture lacked M1 Sim evidence or the evaluator rejected its data or results. |
+| 2 | A suite, input, hash, setup or evaluator report error prevented a check. This takes precedence. |
 
 The runner prints no project names, file paths, channel values or raw
 evaluator messages. It writes no trace and uploads nothing. To diagnose

@@ -1,5 +1,6 @@
 """Check periodic transmissions on a validated m1-eval time grid."""
 
+from bisect import bisect_left
 from fractions import Fraction
 
 from eval_common import Mismatch, can_selector, number, require
@@ -38,16 +39,18 @@ def check_cadence(rule, events, times, *, details=False):
         time = Fraction(str(times[tick])) * 1000
         target = first + seen * period
         if seen >= expected:
-            raise Mismatch(f"extra transmission at tick {tick}")
+            raise Mismatch(f"extra transmission at tick {tick}", tick=tick)
         if abs(time - target) > tolerance:
             reason = f"transmission {seen + 1} off schedule at tick {tick}"
             if details:
                 reason += f" (expected {target} ms, got {time} ms)"
-            raise Mismatch(reason)
+            raise Mismatch(reason, tick=tick, expected=float(target), actual=float(time))
         seen += 1
     if seen < expected:
         reason = f"missing transmission {seen + 1}"
         if details:
             reason += f" (expected {first + seen * period} ms)"
-        raise Mismatch(reason)
+        target = first + seen * period
+        tick = bisect_left(times, target, key=lambda t: Fraction(str(t)) * 1000)
+        raise Mismatch(reason, tick=tick, expected=float(target))
     return seen

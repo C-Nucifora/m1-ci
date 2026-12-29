@@ -19,6 +19,13 @@ from eval_common import (
     require,
     virtual_can,
 )
+from failure_replay import (
+    add_replay_options,
+    finish_replay,
+    prepare_replay,
+    remember_failure,
+    start_case,
+)
 from scenario_assertions import check_assertion
 from scenario_cadence import check_cadence
 from scenario_faults import apply_faults
@@ -40,7 +47,7 @@ def supplied_channels(scenario):
     return supplied
 
 
-def run_case(args, root, case, label):
+def run_case(args, root, case, label, case_index):
     fields = {"name", "project", "scenario", "config", "assertion", "cadence", "fault"}
     require(isinstance(case, dict) and case.keys() <= fields, "unknown case field")
     if "name" in case:
@@ -58,11 +65,17 @@ def run_case(args, root, case, label):
     _, scenario = load_scenario(paths["scenario"])
     supplied = supplied_channels(scenario)
     modified = apply_faults(scenario, faults) if faults else None
+    start_case(args, "scenario", case_index, case, paths, modified)
     trace = evaluate(args, paths, scenario, modified=modified)
     clock(trace, scenario)
-    # The evaluator expands relative input names in the first function's scope.
-    # It can also mark an input as computed after a script writes it back.
-    # Require the unambiguous spelling before comparing input and output paths.
+    # Keep externally supplied channels out of output assertions even after a
+    # self-assignment. Aligned traces resolve aliases in the evaluator's scope.
+    if "input_diagnostics" in trace:
+        supplied = {
+            entry["path"]
+            for entry in trace["input_diagnostics"]["bindings"]
+            if entry["kind"] in ("input", "override")
+        }
     if supplied:
         channels = trace.get("channels")
         require(isinstance(channels, dict), "invalid channels")
@@ -91,6 +104,7 @@ def run_case(args, root, case, label):
                 else:
                     check_cadence(rule, events, trace["time"], details=args.details)
             except Mismatch as error:
+                remember_failure(args, error)
                 print(f"{label} failed on {check} ({error})")
                 status = max(status, 1)
             except Invalid as error:
@@ -111,8 +125,10 @@ def main():
     parser.add_argument(
         "--details", action="store_true", help="show diagnostics and values locally"
     )
+    add_replay_options(parser)
     args = parser.parse_args()
     try:
+        prepare_replay(args)
         root, cases = load_suite(args.suite)
     except (OSError, ValueError, RuntimeError, Invalid) as error:
         print(f"Invalid scenario suite ({error})" if args.details else "Invalid scenario suite")
@@ -122,7 +138,7 @@ def main():
     for index, case in enumerate(cases, 1):
         label = f"- Scenario case {index}"
         try:
-            status = max(status, run_case(args, root, case, label))
+            status = max(status, run_case(args, root, case, label, index))
         except Invalid as error:
             print(f"{label} could not run ({error})")
             status = 2
@@ -130,7 +146,7 @@ def main():
             reason = str(error) if args.details else "check paths, scenario and evaluator output"
             print(f"{label} could not run ({reason})")
             status = 2
-    return status
+    return finish_replay(args, status)
 
 
 if __name__ == "__main__":
