@@ -85,7 +85,7 @@ class ConformanceTests(unittest.TestCase):
         self.document["project"]["root"] = "empty/../../Private Bench"
         self.write_fixture()
         (revision / "Notes.txt").write_bytes(b"unused")
-        for name in (".git", "Archive"):
+        for name in (".git", "Archive", "ci helpers"):
             other = revision / name
             other.mkdir()
             (other / "Fan Update.m1scr").write_bytes(b"unverified")
@@ -118,7 +118,10 @@ class ConformanceTests(unittest.TestCase):
                 b"conformance: 1 fixture(s) passed\n",
             )
 
-        with patch.object(runner.subprocess, "run", side_effect=evaluate):
+        with (
+            patch("project_inputs.CHECKOUT", revision / "ci helpers"),
+            patch.object(runner.subprocess, "run", side_effect=evaluate),
+        ):
             self.assertEqual(self.run_suite()[0], 0)
         self.assertFalse(copies[0].exists())
         self.assertEqual(self.fixture.read_bytes(), original)

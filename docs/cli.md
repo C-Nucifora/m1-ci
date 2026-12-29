@@ -98,6 +98,14 @@ and validates all selected descriptors. A failure in one project leaves the
 remaining projects eligible for checking. The hook groups staged scripts
 using the same rule. Project markers and extensions ignore ASCII case.
 
+The pinned type checker searches below the project even when you select
+one script. For each project, m1-ci gives it a temporary copy of the
+descriptor, owned scripts and CAN databases. Nested revisions cannot hide
+diagnostics in the parent. The copy is removed after the check. Checkers
+that advertise `--whole-project` handle discovery themselves. Keep a full
+local m1-ci checkout outside the firmware tree so those tools cannot pick
+up sample databases. Both workflow type checks fetch only the helpers.
+
 To show one status per project, use the JSON as a GitHub Actions matrix.
 The discovery step needs a checkout of m1-ci alongside the firmware.
 These steps assume it lives at `.m1-ci` and matches the reusable workflow.

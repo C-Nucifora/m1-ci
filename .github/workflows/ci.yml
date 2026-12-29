@@ -304,11 +304,12 @@ jobs:
           ./bin/m1 doctor fmt lint typecheck project eval
           ./bin/m1 check tests/fixture
           ./tests/check-owner.sh
+          . ./hooks/lib.sh
+          python3 -I -B tests/typecheck-scope.py "$(ensure_tool m1-typecheck)"
           cp -R tests/fixture "$RUNNER_TEMP/Mixed case"
           mv "$RUNNER_TEMP/Mixed case/Project.m1prj" "$RUNNER_TEMP/Mixed case/PROJECT.M1PRJ"
           ./bin/m1 check "$RUNNER_TEMP/Mixed case/PROJECT.M1PRJ"
           ./bin/m1 test regression examples/regression/suite.toml
-          . ./hooks/lib.sh
           evaluator="$(ensure_tool m1-eval)"
           suite=examples/conformance/suite.toml
           python3 -I -B scripts/check-conformance.py --eval-bin "$evaluator" --synthetic "$suite"

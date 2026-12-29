@@ -520,14 +520,20 @@ jobs:
 
       - *check-capture-paths
 
-      # See the fmt job: m1-ci's composite actions aren't in the caller's
-      # checkout, so load them from m1-ci at the pinned ref.
-      - name: Check out m1-ci (for composite actions)
+      # A root project can see DBCs under .m1-ci even if no scripts from
+      # that checkout were selected. Keep examples and fixtures out of it.
+      - &checkout-typecheck
+        name: Check out m1-ci type check helpers
         uses: actions/checkout@v7
         with:
           repository: ${{ inputs.m1-ci-repo }}
           ref: ${{ inputs.m1-ci-ref }}
           path: .m1-ci
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            hooks
+            scripts
 
       - &install-typecheck
         name: Install m1-typecheck
@@ -977,7 +983,7 @@ jobs:
     steps:
       - *checkout-sarif
       - *check-capture-paths
-      - *checkout-ci
+      - *checkout-typecheck
       - *install-typecheck
       - *collect-sarif
 

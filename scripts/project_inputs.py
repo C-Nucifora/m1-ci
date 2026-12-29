@@ -1,11 +1,14 @@
 """Give tools with recursive discovery a private snapshot of one project's inputs."""
 
 import shutil
+from pathlib import Path
 
-from eval_common import require
+from validation import require
+
+CHECKOUT = Path(__file__).resolve().parents[1]
 
 
-def inputs(directory, *, excluded=None):
+def inputs(directory, *, excluded=None, skip_links=False):
     pending = [directory]
     while pending:
         folder = pending.pop()
@@ -16,7 +19,11 @@ def inputs(directory, *, excluded=None):
         ):
             continue
         for entry in entries:
-            if entry == excluded or entry.name.lower() == ".git":
+            # The workflow can install this checkout inside a root project.
+            # Its examples and test databases are never caller inputs.
+            if entry in (excluded, CHECKOUT) or entry.name.lower() == ".git":
+                continue
+            if skip_links and entry.is_symlink():
                 continue
             require(not entry.is_symlink(), "linked project inputs are not supported")
             if entry.is_dir():
@@ -26,8 +33,8 @@ def inputs(directory, *, excluded=None):
                 yield entry
 
 
-def isolate(paths, destination):
-    destination.mkdir()
+def isolate(paths, destination, *, skip_links=False):
+    destination.mkdir(parents=True)
     scoped = paths.copy()
     folder = paths["project"].parent
     for key in ("project", "config"):
@@ -37,7 +44,7 @@ def isolate(paths, destination):
             require(not target.exists(), "conflicting project input filenames")
             shutil.copyfile(source, target)
             scoped[key] = target
-    for source in inputs(folder, excluded=destination):
+    for source in inputs(folder, excluded=destination, skip_links=skip_links):
         target = destination / source.relative_to(folder)
         target.parent.mkdir(parents=True, exist_ok=True)
         require(not target.exists(), "conflicting project source paths")

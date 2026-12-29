@@ -20,6 +20,12 @@ workflow = (repo / ".github/workflows/check.yml").read_text()
 locate = workflow.split("- name: Locate Project.m1prj", 1)[1].split("- name: Install m1-project", 1)[0]
 assert "project_scope.py" in locate and "--workspace" in locate and "discover" in locate
 assert 'group-projects: "true"' in workflow
+typecheck = workflow.split("\n  typecheck:\n", 1)[1].split("- &install-typecheck", 1)[0]
+checkout = typecheck.split("- &checkout-typecheck", 1)[1]
+assert "path: .m1-ci" in checkout
+assert checkout.split("sparse-checkout: |", 1)[1].split() == [".github/actions", "hooks", "scripts"]
+sarif_job = workflow.split("\n  typecheck-sarif:\n", 1)[1].split("- *install-typecheck", 1)[0]
+assert "- *checkout-typecheck" in sarif_job and "- *checkout-ci" not in sarif_job
 
 with tempfile.TemporaryDirectory() as tmp:
     parent = Path(tmp)
@@ -73,6 +79,9 @@ with tempfile.TemporaryDirectory() as tmp:
 import json, sys
 from pathlib import Path
 args = sys.argv[1:]
+if args == ["--help"]:
+    print("--whole-project")
+    sys.exit(0)
 assert args[0] == "--project"
 owner = Path(args[1]).parent
 is_sarif = "--format" in args

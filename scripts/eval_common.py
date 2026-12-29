@@ -8,6 +8,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from validation import Invalid, require
+
 try:
     import tomllib
 except ImportError:
@@ -22,21 +24,12 @@ class Parser(argparse.ArgumentParser):
         self.exit(2, "Invalid arguments. See --help.\n")
 
 
-class Invalid(Exception):
-    """A suite, reference or evaluator error safe to print in CI."""
-
-
 class Mismatch(Exception):
     """A difference between two valid results. Context stays in private reports."""
 
     def __init__(self, message, *, tick=0, **context):
         super().__init__(message)
         self.context = {"tick": tick, **context}
-
-
-def require(condition, message):
-    if not condition:
-        raise Invalid(message)
 
 
 def number(value):
